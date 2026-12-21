@@ -1,0 +1,6 @@
+{
+  "name": "Kruzo AI",
+  "description": "Kruzo AI — voice AI companion & study assistant with offline day-to-day answers, AI image & video studio (BYOK), Google Sign-In, Firebase AI Logic, and Trust & Privacy Controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

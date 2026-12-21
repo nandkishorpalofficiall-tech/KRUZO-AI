@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="kruzo_bg">#05050A</color>
+    <color name="kruzo_surface">#10101A</color>
+    <color name="kruzo_crimson">#FF1E38</color>
+    <color name="kruzo_cyan">#00E5FF</color>
+    <color name="kruzo_violet">#B44CFF</color>
+    <color name="kruzo_gold">#FFB300</color>
+    <color name="kruzo_emerald">#00E676</color>
+</resources>

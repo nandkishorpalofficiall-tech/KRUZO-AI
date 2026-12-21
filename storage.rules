@@ -1,0 +1,56 @@
+rules_version = '2';
+
+// Deny-by-default Firebase Storage security rules for Kruzo AI.
+// Note: This app currently stores temporary media locally in cacheDir/kruzo_media
+// and does not upload files to Firebase Storage. Deploy these rules if you enable
+// Firebase Storage in the console so every bucket path stays protected.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'nandkishor.palofficiall@gmail.com';
+    }
+
+    function isAllowedMedia() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/(jpeg|png|webp)')
+          || request.resource.contentType.matches('audio/(mpeg|mp4|wav|ogg|webm)')
+        );
+    }
+
+    // Default deny everything.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Private per-user assets (strictly isolated, max 10 MB, safe image/audio MIME types only).
+    match /users/{userId}/{fileName} {
+      allow read: if isOwner(userId);
+      allow write: if isOwner(userId) && isAllowedMedia();
+      allow delete: if isOwner(userId);
+    }
+
+    // Public app assets readable by signed-in users, writable ONLY by verified admin.
+    match /public_config/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin()
+        && request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)|application/json');
+      allow delete: if isAdmin();
+    }
+  }
+}

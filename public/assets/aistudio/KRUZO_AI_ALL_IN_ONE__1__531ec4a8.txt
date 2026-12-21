@@ -1,0 +1,1380 @@
+KRUZO AI - FULL ANDROID PROJECT (single file, all sources merged)
+Package: com.kruzo.ai | Kotlin + Jetpack Compose
+Each file starts with a line:  ===== FILE: <path> =====   and ends with   ===== END FILE =====
+
+PROJECT STRUCTURE
+KruzoAI/
+  app/
+    build.gradle.kts.dependencies.txt   (add these lines inside dependencies { } of app/build.gradle.kts)
+    src/main/
+      AndroidManifest.xml
+      res/values/ strings.xml, colors.xml, themes.xml
+      java/com/kruzo/ai/
+        MainActivity.kt                 (navigation + swipeable tab pager)
+        data/KruzoStore.kt              (settings + chat storage, edit/delete message)
+        ai/KruzoEngine.kt               (voice, offline tasks, Gemini/OpenAI calls)
+        service/KruzoOverlayService.kt  (floating orb)
+        ui/KruzoComponents.kt           (orb, cards, bottom bar)
+        ui/KruzoScreens.kt              (Home, Chat, Lens, Orb, Aura, Settings, API screens)
+
+
+===== FILE: KruzoAI/app/build.gradle.kts.dependencies.txt =====
+implementation("androidx.navigation:navigation-compose:2.8.5")
+implementation("androidx.compose.material:material-icons-extended:1.7.6")
+implementation("androidx.datastore:datastore-preferences:1.1.1")
+implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+// CameraX + Bundled Offline AI Vision
+implementation("androidx.camera:camera-core:1.5.2")
+implementation("androidx.camera:camera-camera2:1.5.2")
+implementation("androidx.camera:camera-lifecycle:1.5.2")
+implementation("androidx.camera:camera-view:1.5.2")
+implementation("com.google.mlkit:text-recognition:16.0.1")
+implementation("com.google.mlkit:image-labeling:17.0.9")
+===== END FILE =====
+
+===== FILE: KruzoAI/app/src/main/AndroidManifest.xml =====
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.KruzoAI">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".service.KruzoOverlayService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="microphone|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Floating KRUZO AI Orb" />
+        </service>
+    </application>
+</manifest>
+===== END FILE =====
+
+===== FILE: KruzoAI/app/src/main/res/values/strings.xml =====
+<resources>
+    <string name="app_name">KRUZO AI</string>
+</resources>
+===== END FILE =====
+
+===== FILE: KruzoAI/app/src/main/res/values/colors.xml =====
+<resources>
+    <color name="kruzo_bg">#05050A</color>
+    <color name="kruzo_crimson">#FF1E38</color>
+    <color name="kruzo_cyan">#00E5FF</color>
+    <color name="kruzo_violet">#B44CFF</color>
+    <color name="kruzo_gold">#FFB300</color>
+</resources>
+===== END FILE =====
+
+===== FILE: KruzoAI/app/src/main/res/values/themes.xml =====
+<resources>
+    <style name="Theme.KruzoAI" parent="android:Theme.Material.NoTitleBar">
+        <item name="android:windowBackground">@color/kruzo_bg</item>
+        <item name="android:statusBarColor">@color/kruzo_bg</item>
+        <item name="android:navigationBarColor">@color/kruzo_bg</item>
+    </style>
+</resources>
+===== END FILE =====
+
+===== FILE: KruzoAI/app/src/main/java/com/kruzo/ai/MainActivity.kt =====
+package com.kruzo.ai
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
+import androidx.navigation.compose.*
+import com.kruzo.ai.ai.KruzoEngine
+import com.kruzo.ai.data.*
+import com.kruzo.ai.service.KruzoOverlayService
+import com.kruzo.ai.ui.*
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    private lateinit var store: KruzoStore
+    private lateinit var engine: KruzoEngine
+    private val perms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        store = KruzoStore(this)
+        engine = KruzoEngine(this, store)
+
+        val req = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+        if (Build.VERSION.SDK_INT >= 33) req.add(Manifest.permission.POST_NOTIFICATIONS)
+        perms.launch(req.toTypedArray())
+
+        setContent {
+            val cfg by store.configFlow.collectAsState(initial = KruzoConfig())
+            val msgs by store.messagesFlow.collectAsState(initial = emptyList())
+            val listening by engine.isListening.collectAsState()
+            val speaking by engine.isSpeaking.collectAsState()
+            val live by engine.liveConnected.collectAsState()
+            var latestReply by remember { mutableStateOf("") }
+            val scope = rememberCoroutineScope()
+            val nav = rememberNavController()
+            val route = nav.currentBackStackEntryAsState().value?.destination?.route ?: "home"
+            val offlineNow = cfg.forceOfflineMode || !engine.isOnline()
+
+            // Swipeable tabs: Home <-> Chat <-> Lens <-> Settings
+            val tabs = listOf("home", "chat", "lens", "settings")
+            val pager = rememberPagerState { tabs.size }
+            fun go(dest: String) {
+                val i = tabs.indexOf(dest)
+                if (i >= 0) scope.launch { pager.animateScrollToPage(i) } else nav.navigate(dest)
+            }
+            BackHandler(enabled = route == "home" && pager.currentPage != 0) {
+                scope.launch { pager.animateScrollToPage(0) }
+            }
+
+            fun talk() {
+                if (!offlineNow && cfg.provider == AiProvider.GEMINI && cfg.apiKey.isNotBlank() && cfg.useGeminiLiveVoice) {
+                    if (live) engine.stopGeminiLive() else engine.startGeminiLive(cfg, scope) { latestReply = it }
+                } else {
+                    engine.listen(
+                        onResult = { q ->
+                            scope.launch {
+                                val r = engine.ask(q, cfg)
+                                latestReply = r
+                                engine.speak(r)
+                            }
+                        },
+                        onError = { latestReply = it }
+                    )
+                }
+            }
+
+            fun handleToggle(name: String, v: Boolean) {
+                if (name == "overlay" && v && !Settings.canDrawOverlays(this@MainActivity)) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                    return
+                }
+                scope.launch { store.setToggle(name, v) }
+                if (name == "overlay") {
+                    val i = Intent(this@MainActivity, KruzoOverlayService::class.java)
+                    if (v) ContextCompat.startForegroundService(this@MainActivity, i) else stopService(i)
+                }
+            }
+
+            MaterialTheme(colorScheme = darkColorScheme(primary = cfg.palette.primary, background = BgAmoled, surface = CardDark)) {
+                Scaffold(
+                    containerColor = BgAmoled,
+                    bottomBar = {
+                        if (route == "home") {
+                            KruzoBottomBar(tabs[pager.currentPage], cfg, listening, speaking, { go(it) }, ::talk)
+                        }
+                    }
+                ) { pad ->
+                    Box(Modifier.padding(pad).fillMaxSize()) {
+                        NavHost(nav, "home") {
+                            composable("home") {
+                                HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
+                                    when (page) {
+                                        0 -> HomeScreen(cfg, listening, speaking, live, offlineNow, latestReply, ::talk,
+                                            onSend = { q -> scope.launch { val r = engine.ask(q, cfg); latestReply = r; engine.speak(r) } },
+                                            onNav = { go(it) },
+                                            onPickPalette = { scope.launch { store.setPalette(it) } }
+                                        )
+                                        1 -> ChatScreen(msgs, cfg, offlineNow,
+                                            onSend = { q -> scope.launch { val r = engine.ask(q, cfg); latestReply = r; engine.speak(r) } },
+                                            onMic = ::talk, onSpeak = { engine.speak(it) }, onClear = { scope.launch { store.clearChat() } },
+                                            onEdit = { id, t -> scope.launch { store.editMessage(id, t) } },
+                                            onDelete = { id -> scope.launch { store.deleteMessage(id) } }
+                                        )
+                                        2 -> NeuralLensScreen(cfg, { engine.speak(it) }, { go("home") })
+                                        else -> SettingsScreen(cfg, { go(it) }, ::handleToggle)
+                                    }
+                                }
+                            }
+                            composable("orb") { OrbCustomScreen(cfg, { t, s, h, b -> scope.launch { store.saveOrb(t, s, h, b) } }, { nav.popBackStack() }) }
+                            composable("aura") { AuraControlScreen(cfg, { scope.launch { store.setPalette(it) } }, ::handleToggle, { nav.popBackStack() }) }
+                            composable("api") { ApiSetupScreen(cfg, { p, k, m, u, l, v -> scope.launch { store.saveApi(p, k, m, u, l, v) } }, { nav.popBackStack() }) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() { super.onDestroy(); engine.release() }
+}
+===== END FILE =====
+
+===== FILE: KruzoAI/app/src/main/java/com/kruzo/ai/data/KruzoStore.kt =====
+package com.kruzo.ai.data
+
+import android.content.Context
+import androidx.compose.ui.graphics.Color
+import androidx.datastore.preferences.core.*
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.*
+
+private val Context.prefsStore by preferencesDataStore("kruzo_settings")
+private val Context.chatStore by preferencesDataStore("kruzo_chat")
+
+enum class KruzoPalette(
+    val title: String,
+    val primary: Color,
+    val secondary: Color,
+    val cardTint: Color,
+    val defaultHue: Float
+) {
+    CRIMSON("Crimson Aura", Color(0xFFFF1E38), Color(0xFFFF6B8B), Color(0xFF1F0A11), 352f),
+    CYBER("Cyber Cyan", Color(0xFF00E5FF), Color(0xFF5B6CFF), Color(0xFF071B26), 190f),
+    VIOLET("Midnight Violet", Color(0xFFB44CFF), Color(0xFFFF3CAC), Color(0xFF190B26), 275f),
+    GOLD("Solar Gold", Color(0xFFFFB300), Color(0xFFFF5722), Color(0xFF211606), 38f),
+    EMERALD("Emerald Neon", Color(0xFF00E676), Color(0xFF00B0FF), Color(0xFF061E14), 148f)
+}
+
+enum class AiProvider(val label: String, val defaultModel: String, val baseUrl: String) {
+    GEMINI("Google Gemini (Free Key Available)", "gemini-3.8-flash", "https://generativelanguage.googleapis.com/v1beta"),
+    OPENAI("OpenAI", "gpt-4o-mini", "https://api.openai.com/v1/chat/completions"),
+    GROQ("Groq (Ultra Fast)", "llama-3.3-70b-versatile", "https://api.groq.com/openai/v1/chat/completions"),
+    OPENROUTER("OpenRouter", "google/gemini-2.5-flash", "https://openrouter.ai/api/v1/chat/completions"),
+    CUSTOM("Custom Endpoint", "default", "")
+}
+
+enum class OrbType { CLASSIC, ENERGY, NEON }
+
+data class KruzoConfig(
+    val userName: String = "KRUZO USER",
+    val palette: KruzoPalette = KruzoPalette.CRIMSON,
+    val provider: AiProvider = AiProvider.GEMINI,
+    val apiKey: String = "",
+    val modelName: String = AiProvider.GEMINI.defaultModel,
+    val customEndpoint: String = "",
+    val useGeminiLiveVoice: Boolean = true,
+    val geminiVoiceName: String = "Aoede",
+    val orbType: OrbType = OrbType.CLASSIC,
+    val orbSize: Float = 0.88f,
+    val orbHue: Float = 352f,
+    val auraBorderMode: Boolean = false,
+    val hapticFeedback: Boolean = true,
+    val overlayEnabled: Boolean = false,
+    val forceOfflineMode: Boolean = false
+)
+
+data class ChatMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val isUser: Boolean,
+    val text: String,
+    val tag: String,
+    val time: String = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+)
+
+class KruzoStore(private val context: Context) {
+    private object K {
+        val PALETTE = stringPreferencesKey("palette")
+        val PROVIDER = stringPreferencesKey("provider")
+        val KEY = stringPreferencesKey("api_key")
+        val MODEL = stringPreferencesKey("model")
+        val CUSTOM_URL = stringPreferencesKey("custom_url")
+        val LIVE = booleanPreferencesKey("gemini_live")
+        val VOICE = stringPreferencesKey("voice")
+        val ORB_TYPE = stringPreferencesKey("orb_type")
+        val ORB_SIZE = floatPreferencesKey("orb_size")
+        val ORB_HUE = floatPreferencesKey("orb_hue")
+        val BORDER = booleanPreferencesKey("border")
+        val HAPTIC = booleanPreferencesKey("haptic")
+        val OVERLAY = booleanPreferencesKey("overlay")
+        val OFFLINE = booleanPreferencesKey("offline")
+        val CHAT = stringPreferencesKey("chat_json")
+        val NOTES = stringPreferencesKey("notes_json")
+    }
+
+    val configFlow: Flow<KruzoConfig> = context.prefsStore.data.map { p ->
+        val pal = runCatching { KruzoPalette.valueOf(p[K.PALETTE] ?: "CRIMSON") }.getOrDefault(KruzoPalette.CRIMSON)
+        val prov = runCatching { AiProvider.valueOf(p[K.PROVIDER] ?: "GEMINI") }.getOrDefault(AiProvider.GEMINI)
+        KruzoConfig(
+            palette = pal,
+            provider = prov,
+            apiKey = p[K.KEY] ?: "",
+            modelName = p[K.MODEL] ?: prov.defaultModel,
+            customEndpoint = p[K.CUSTOM_URL] ?: "",
+            useGeminiLiveVoice = p[K.LIVE] ?: true,
+            geminiVoiceName = p[K.VOICE] ?: "Aoede",
+            orbType = runCatching { OrbType.valueOf(p[K.ORB_TYPE] ?: "CLASSIC") }.getOrDefault(OrbType.CLASSIC),
+            orbSize = p[K.ORB_SIZE] ?: 0.88f,
+            orbHue = p[K.ORB_HUE] ?: pal.defaultHue,
+            auraBorderMode = p[K.BORDER] ?: false,
+            hapticFeedback = p[K.HAPTIC] ?: true,
+            overlayEnabled = p[K.OVERLAY] ?: false,
+            forceOfflineMode = p[K.OFFLINE] ?: false
+        )
+    }
+
+    val messagesFlow: Flow<List<ChatMessage>> = context.chatStore.data.map { p ->
+        val arr = JSONArray(p[K.CHAT] ?: "[]")
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            ChatMessage(o.optString("id"), o.optBoolean("u"), o.optString("t"), o.optString("tag"), o.optString("tm"))
+        }
+    }
+
+    suspend fun setPalette(pal: KruzoPalette) = context.prefsStore.edit {
+        it[K.PALETTE] = pal.name
+        it[K.ORB_HUE] = pal.defaultHue
+    }
+
+    suspend fun saveOrb(type: OrbType, size: Float, hue: Float, border: Boolean) = context.prefsStore.edit {
+        it[K.ORB_TYPE] = type.name; it[K.ORB_SIZE] = size; it[K.ORB_HUE] = hue; it[K.BORDER] = border
+    }
+
+    suspend fun saveApi(prov: AiProvider, key: String, model: String, url: String, live: Boolean, voice: String) = context.prefsStore.edit {
+        it[K.PROVIDER] = prov.name; it[K.KEY] = key.trim()
+        it[K.MODEL] = model.trim().ifEmpty { prov.defaultModel }
+        it[K.CUSTOM_URL] = url.trim(); it[K.LIVE] = live; it[K.VOICE] = voice
+    }
+
+    suspend fun setToggle(name: String, v: Boolean) = context.prefsStore.edit {
+        when (name) {
+            "haptic" -> it[K.HAPTIC] = v
+            "overlay" -> it[K.OVERLAY] = v
+            "offline" -> it[K.OFFLINE] = v
+        }
+    }
+
+    suspend fun addMessage(isUser: Boolean, text: String, tag: String) = context.chatStore.edit { p ->
+        val arr = JSONArray(p[K.CHAT] ?: "[]")
+        arr.put(JSONObject().apply {
+            put("id", UUID.randomUUID().toString()); put("u", isUser)
+            put("t", text); put("tag", tag)
+            put("tm", SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date()))
+        })
+        val out = JSONArray()
+        for (i in (arr.length() - 80).coerceAtLeast(0) until arr.length()) out.put(arr.get(i))
+        p[K.CHAT] = out.toString()
+    }
+
+    suspend fun deleteMessage(id: String) = context.chatStore.edit { p ->
+        val arr = JSONArray(p[K.CHAT] ?: "[]")
+        val out = JSONArray()
+        for (i in 0 until arr.length()) { val o = arr.getJSONObject(i); if (o.optString("id") != id) out.put(o) }
+        p[K.CHAT] = out.toString()
+    }
+
+    suspend fun editMessage(id: String, newText: String) = context.chatStore.edit { p ->
+        val arr = JSONArray(p[K.CHAT] ?: "[]")
+        for (i in 0 until arr.length()) { val o = arr.getJSONObject(i); if (o.optString("id") == id) o.put("t", newText) }
+        p[K.CHAT] = arr.toString()
+    }
+
+    suspend fun clearChat() = context.chatStore.edit { it[K.CHAT] = "[]" }
+    suspend fun saveNote(note: String) = context.chatStore.edit { p ->
+        val arr = JSONArray(p[K.NOTES] ?: "[]"); arr.put(note.trim()); p[K.NOTES] = arr.toString()
+    }
+    suspend fun getNotes(): List<String> {
+        val arr = JSONArray(context.chatStore.data.first()[K.NOTES] ?: "[]")
+        return List(arr.length()) { arr.getString(it) }
+    }
+    suspend fun clearNotes() = context.chatStore.edit { it[K.NOTES] = "[]" }
+}
+===== END FILE =====
+
+===== FILE: KruzoAI/app/src/main/java/com/kruzo/ai/ai/KruzoEngine.kt =====
+package com.kruzo.ai.ai
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.*
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.*
+import android.provider.AlarmClock
+import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
+import android.util.Base64
+import com.kruzo.ai.data.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.*
+
+class KruzoEngine(private val context: Context, private val store: KruzoStore) : TextToSpeech.OnInitListener {
+
+    private val client = OkHttpClient()
+    private var tts: TextToSpeech? = TextToSpeech(context, this)
+    private var ttsReady = false
+    private var recognizer: SpeechRecognizer? = null
+
+    val isListening = MutableStateFlow(false)
+    val isSpeaking = MutableStateFlow(false)
+    val liveConnected = MutableStateFlow(false)
+
+    private var socket: WebSocket? = null
+    private var recorder: AudioRecord? = null
+    private var player: AudioTrack? = null
+    private var liveJob: Job? = null
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            ttsReady = true
+            tts?.language = Locale.US
+            val best = tts?.voices
+                ?.filter { it.locale.language == "en" }
+                ?.sortedByDescending {
+                    (if (it.quality >= Voice.QUALITY_HIGH) 10 else 0) +
+                    (if (it.name.contains("network", true)) 6 else 0)
+                }?.firstOrNull()
+            if (best != null) tts?.voice = best
+            tts?.setPitch(0.98f); tts?.setSpeechRate(1.02f)
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) { isSpeaking.value = true }
+                override fun onDone(id: String?) { isSpeaking.value = false }
+                @Deprecated("Deprecated") override fun onError(id: String?) { isSpeaking.value = false }
+            })
+        }
+    }
+
+    fun speak(text: String) {
+        if (!ttsReady) return
+        tts?.speak(text.replace("*", "").replace("#", ""), TextToSpeech.QUEUE_FLUSH, null, "k_${System.currentTimeMillis()}")
+    }
+
+    fun listen(onResult: (String) -> Unit, onError: (String) -> Unit) {
+        tts?.stop(); isSpeaking.value = false
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) { onError("Voice input unavailable."); return }
+        recognizer?.destroy()
+        recognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(b: Bundle?) { isListening.value = true }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(v: Float) {}
+                override fun onBufferReceived(b: ByteArray?) {}
+                override fun onEndOfSpeech() { isListening.value = false }
+                override fun onError(e: Int) { isListening.value = false; onError("Didn't catch that. Tap the orb again.") }
+                override fun onResults(r: Bundle?) {
+                    isListening.value = false
+                    r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onResult)
+                }
+                override fun onPartialResults(b: Bundle?) {}
+                override fun onEvent(t: Int, b: Bundle?) {}
+            })
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+        }
+        recognizer?.startListening(intent)
+    }
+
+    fun isOnline(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    suspend fun ask(prompt: String, cfg: KruzoConfig): String = withContext(Dispatchers.IO) {
+        store.addMessage(true, prompt, "YOU")
+        val offlineOnly = cfg.forceOfflineMode || !isOnline() || cfg.apiKey.isBlank()
+        val local = handleOfflineTask(prompt, fallback = offlineOnly)
+        if (local != null) {
+            store.addMessage(false, local, "OFFLINE")
+            return@withContext local
+        }
+        val reply = try {
+            if (cfg.provider == AiProvider.GEMINI) callGemini(prompt, cfg) else callOpenAiCompat(prompt, cfg)
+        } catch (e: Exception) {
+            handleOfflineTask(prompt, fallback = true) ?: "Network error: ${e.localizedMessage}"
+        }
+        store.addMessage(false, reply, cfg.provider.name)
+        reply
+    }
+
+    private suspend fun handleOfflineTask(raw: String, fallback: Boolean): String? {
+        val p = raw.trim().lowercase(Locale.getDefault())
+
+        if ("flashlight" in p || "torch" in p) {
+            val on = "on" in p || "start" in p; val off = "off" in p || "stop" in p
+            if (on || off) return toggleTorch(on)
+        }
+        if ("alarm" in p && ("set" in p || "for" in p || "at" in p)) return setAlarm(p)
+        if ("timer" in p) return setTimer(p)
+        if (p.startsWith("save note ") || p.startsWith("remember ")) {
+            val note = raw.replace(Regex("^(save note|remember)\\s+", RegexOption.IGNORE_CASE), "")
+            store.saveNote(note); return "Saved offline note: $note"
+        }
+        if ("read my notes" in p || "show my notes" in p) {
+            val notes = store.getNotes()
+            return if (notes.isEmpty()) "No saved notes." else "Your notes: " + notes.joinToString(". ")
+        }
+        if ("clear notes" in p) { store.clearNotes(); return "Cleared all offline notes." }
+        if ("battery" in p) {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            return "Battery is at ${bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)} percent."
+        }
+        if ("volume" in p || "mute" in p) {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            return when {
+                "mute" in p -> { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI); "Muted." }
+                "up" in p -> { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI); "Volume up." }
+                "down" in p -> { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI); "Volume down." }
+                else -> "Say volume up, volume down, or mute."
+            }
+        }
+        if ("time" in p && p.length < 25) return "It is ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}."
+        if ("date" in p && p.length < 25) return "Today is ${SimpleDateFormat("EEEE, d MMM yyyy", Locale.getDefault()).format(Date())}."
+        if ("wifi" in p) { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return "Opening Wi-Fi settings." }
+        if ("bluetooth" in p) { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return "Opening Bluetooth settings." }
+        if (p.startsWith("call ") || p.startsWith("dial ")) {
+            val num = p.replace(Regex("[^0-9+]"), "")
+            if (num.length >= 3) { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$num")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return "Dialing $num." }
+        }
+        if (p.startsWith("open ")) launchApp(p.removePrefix("open ").trim())?.let { return it }
+        calcMath(p)?.let { return it }
+
+        return if (fallback) {
+            if ("hello" in p || "hi" in p) "Hey! KRUZO AI is active in Offline Mode. Ask me to set alarms, toggle flashlight, open apps, check battery, or scan with Neural Lens!"
+            else "I'm in Offline Mode. Try: Set alarm for 7 AM, Turn flashlight on, Open WhatsApp, Save note, or paste a free Gemini key in Settings for full AI."
+        } else null
+    }
+
+    private fun toggleTorch(on: Boolean): String = try {
+        val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val id = cm.cameraIdList.first { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+        cm.setTorchMode(id, on); if (on) "Flashlight on." else "Flashlight off."
+    } catch (e: Exception) { "Flashlight unavailable." }
+
+    private fun setAlarm(p: String): String {
+        val m = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?").find(p) ?: return "Say: Set alarm for 6:30 AM."
+        var h = m.groupValues[1].toInt(); val min = m.groupValues[2].toIntOrNull() ?: 0
+        if (m.groupValues[3] == "pm" && h < 12) h += 12 else if (m.groupValues[3] == "am" && h == 12) h = 0
+        context.startActivity(Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, h.coerceIn(0, 23)); putExtra(AlarmClock.EXTRA_MINUTES, min.coerceIn(0, 59))
+            putExtra(AlarmClock.EXTRA_MESSAGE, "KRUZO Alarm"); addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+        return "Setting alarm for ${String.format("%02d:%02d", h, min)}."
+    }
+
+    private fun setTimer(p: String): String {
+        val m = Regex("(\\d+)\\s*(sec|second|seconds|min|minute|minutes|hr|hour|hours)").find(p) ?: return "Say: Set timer for 5 minutes."
+        val n = m.groupValues[1].toInt(); val u = m.groupValues[2]
+        val sec = when { u.startsWith("hr") || u.startsWith("hour") -> n * 3600; u.startsWith("min") -> n * 60; else -> n }
+        context.startActivity(Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, sec); putExtra(AlarmClock.EXTRA_MESSAGE, "KRUZO Timer"); addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+        return "Starting a $n $u timer."
+    }
+
+    private fun launchApp(name: String): String? {
+        if (name == "camera") { context.startActivity(Intent("android.media.action.IMAGE_CAPTURE").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return "Opening Camera." }
+        val pm = context.packageManager
+        val apps = if (Build.VERSION.SDK_INT >= 33) pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
+        else @Suppress("DEPRECATION") pm.getInstalledApplications(0)
+        val app = apps.firstOrNull { pm.getApplicationLabel(it).toString().lowercase().contains(name) && pm.getLaunchIntentForPackage(it.packageName) != null } ?: return null
+        context.startActivity(pm.getLaunchIntentForPackage(app.packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return "Opening ${pm.getApplicationLabel(app)}."
+    }
+
+    private fun calcMath(p: String): String? {
+        Regex("(\\d+(?:\\.\\d+)?)\\s*%\\s*of\\s*(\\d+(?:\\.\\d+)?)").find(p)?.let {
+            val r = (it.groupValues[1].toDouble() / 100.0) * it.groupValues[2].toDouble()
+            return "Answer is ${if (r % 1.0 == 0.0) r.toLong() else String.format("%.2f", r)}."
+        }
+        val clean = p.replace("plus", "+").replace("minus", "-").replace("times", "*").replace("divided by", "/")
+        Regex("(-?\\d+(?:\\.\\d+)?)\\s*([+\\-*/])\\s*(-?\\d+(?:\\.\\d+)?)").find(clean)?.let {
+            val a = it.groupValues[1].toDouble(); val b = it.groupValues[3].toDouble()
+            val r = when (it.groupValues[2]) { "+" -> a + b; "-" -> a - b; "*" -> a * b; "/" -> if (b != 0.0) a / b else return "Cannot divide by zero."; else -> return null }
+            return "Equals ${if (r % 1.0 == 0.0) r.toLong() else String.format("%.2f", r)}."
+        }
+        return null
+    }
+
+    private fun callGemini(prompt: String, cfg: KruzoConfig): String {
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/${cfg.modelName.ifBlank { "gemini-3.8-flash" }}:generateContent?key=${cfg.apiKey}"
+        val json = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "Reply concisely like a friendly human AI assistant named KRUZO: $prompt")))))
+        client.newCall(Request.Builder().url(url).post(json.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { r ->
+            if (!r.isSuccessful) return "Gemini error (${r.code}). Check your key."
+            return JSONObject(r.body?.string().orEmpty()).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text") ?: "No reply."
+        }
+    }
+
+    private fun callOpenAiCompat(prompt: String, cfg: KruzoConfig): String {
+        val url = if (cfg.provider == AiProvider.CUSTOM && cfg.customEndpoint.isNotBlank()) cfg.customEndpoint else cfg.provider.baseUrl
+        val json = JSONObject().put("model", cfg.modelName).put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+        client.newCall(Request.Builder().url(url).addHeader("Authorization", "Bearer ${cfg.apiKey}").post(json.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { r ->
+            if (!r.isSuccessful) return "API error (${r.code})."
+            return JSONObject(r.body?.string().orEmpty()).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content") ?: "No reply."
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun startGeminiLive(cfg: KruzoConfig, scope: CoroutineScope, onStatus: (String) -> Unit) {
+        stopGeminiLive()
+        val wsUrl = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${cfg.apiKey}"
+        val outBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        player = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(24000).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setBufferSizeInBytes(outBuf).build().apply { play() }
+
+        socket = client.newWebSocket(Request.Builder().url(wsUrl).build(), object : WebSocketListener() {
+            override fun onOpen(ws: WebSocket, res: Response) {
+                liveConnected.value = true; onStatus("Gemini Live Voice Connected")
+                ws.send(JSONObject().put("setup", JSONObject().apply {
+                    put("model", "models/gemini-4-live")
+                    put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
+                        .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", cfg.geminiVoiceName)))))
+                }).toString())
+                liveJob = scope.launch(Dispatchers.IO) {
+                    val inBuf = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                    recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, inBuf).apply { startRecording() }
+                    val buf = ByteArray(2048)
+                    while (isActive && liveConnected.value) {
+                        val read = recorder?.read(buf, 0, buf.size) ?: 0
+                        if (read > 0) ws.send(JSONObject().put("realtimeInput", JSONObject().put("mediaChunks", JSONArray().put(JSONObject().put("mimeType", "audio/pcm;rate=16000").put("data", Base64.encodeToString(buf.copyOf(read), Base64.NO_WRAP))))).toString())
+                    }
+                }
+            }
+            override fun onMessage(ws: WebSocket, text: String) {
+                runCatching {
+                    val parts = JSONObject(text).optJSONObject("serverContent")?.optJSONObject("modelTurn")?.optJSONArray("parts") ?: return
+                    for (i in 0 until parts.length()) {
+                        val b64 = parts.optJSONObject(i)?.optJSONObject("inlineData")?.optString("data") ?: continue
+                        isSpeaking.value = true
+                        val pcm = Base64.decode(b64, Base64.DEFAULT)
+                        player?.write(pcm, 0, pcm.size)
+                    }
+                }
+            }
+            override fun onFailure(ws: WebSocket, t: Throwable, r: Response?) { liveConnected.value = false; onStatus("Live ended: ${t.localizedMessage}") }
+        })
+    }
+
+    fun stopGeminiLive() {
+        liveConnected.value = false; isSpeaking.value = false; liveJob?.cancel()
+        runCatching { recorder?.stop(); recorder?.release() }; runCatching { player?.stop(); player?.release() }
+        socket?.close(1000, "Done"); socket = null
+    }
+
+    fun release() { stopGeminiLive(); recognizer?.destroy(); tts?.shutdown() }
+}
+===== END FILE =====
+
+===== FILE: KruzoAI/app/src/main/java/com/kruzo/ai/service/KruzoOverlayService.kt =====
+package com.kruzo.ai.service
+
+import android.app.*
+import android.content.Intent
+import android.graphics.*
+import android.os.Build
+import android.os.IBinder
+import android.provider.Settings
+import android.view.*
+import androidx.core.app.NotificationCompat
+import com.kruzo.ai.MainActivity
+
+class KruzoOverlayService : Service() {
+    private lateinit var wm: WindowManager
+    private var orbView: View? = null
+
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val ch = "kruzo_orb"
+        if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(ch, "KRUZO Floating Orb", NotificationManager.IMPORTANCE_LOW))
+        val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        startForeground(101, NotificationCompat.Builder(this, ch).setContentTitle("KRUZO AI Active").setContentText("Tap floating orb anytime").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentIntent(pi).build())
+
+        if (Settings.canDrawOverlays(this)) {
+            wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            val p = WindowManager.LayoutParams(165, 165, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {
+                gravity = Gravity.TOP or Gravity.END; x = 20; y = 300
+            }
+            val v = object : View(this) {
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                override fun onDraw(c: Canvas) {
+                    val r = width / 2f
+                    paint.shader = RadialGradient(r, r, r, intArrayOf(Color.parseColor("#FFFF1E38"), Color.parseColor("#AA4D00FF"), Color.TRANSPARENT), floatArrayOf(0.3f, 0.72f, 1f), Shader.TileMode.CLAMP)
+                    c.drawCircle(r, r, r, paint)
+                    paint.shader = null; paint.color = Color.WHITE; paint.style = Paint.Style.STROKE; paint.strokeWidth = 4f
+                    c.drawCircle(r, r, r * 0.48f, paint)
+                }
+            }
+            var ix = 0; var iy = 0; var tx = 0f; var ty = 0f
+            v.setOnTouchListener { _, e ->
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> { ix = p.x; iy = p.y; tx = e.rawX; ty = e.rawY; true }
+                    MotionEvent.ACTION_MOVE -> { p.x = ix - (e.rawX - tx).toInt(); p.y = iy + (e.rawY - ty).toInt(); wm.updateViewLayout(v, p); true }
+                    MotionEvent.ACTION_UP -> {
+                        if (kotlin.math.abs(e.rawX - tx) < 12 && kotlin.math.abs(e.rawY - ty) < 12) {
+                            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                        }; true
+                    }
+                    else -> false
+                }
+            }
+            orbView = v; wm.addView(v, p)
+        }
+    }
+
+    override fun onDestroy() { super.onDestroy(); orbView?.let { runCatching { wm.removeView(it) } } }
+}
+===== END FILE =====
+
+===== FILE: KruzoAI/app/src/main/java/com/kruzo/ai/ui/KruzoComponents.kt =====
+package com.kruzo.ai.ui
+
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kruzo.ai.data.KruzoConfig
+import com.kruzo.ai.data.OrbType
+import kotlin.math.cos
+import kotlin.math.sin
+
+val BgAmoled = Color(0xFF05050A)
+val CardDark = Color(0xFF101018)
+val TextMuted = Color(0xFF9393A3)
+
+@Composable
+fun KruzoOrb(
+    orbType: OrbType,
+    hue: Float,
+    sizeScale: Float,
+    isListening: Boolean,
+    isSpeaking: Boolean,
+    baseSize: Dp = 185.dp,
+    showMic: Boolean = true,
+    onClick: (() -> Unit)? = null
+) {
+    val inf = rememberInfiniteTransition(label = "orb")
+    val angle by inf.animateFloat(0f, 360f, infiniteRepeatable(tween(if (isListening || isSpeaking) 2400 else 6800, easing = LinearEasing)), "a")
+    val pulse by inf.animateFloat(0.92f, if (isListening || isSpeaking) 1.15f else 1.04f, infiniteRepeatable(tween(850), RepeatMode.Reverse), "p")
+
+    val c1 = remember(hue) { Color.hsv(hue.coerceIn(0f, 360f), 0.92f, 1f) }
+    val c2 = remember(hue) { Color.hsv((hue + 48f) % 360f, 0.85f, 1f) }
+    val sz = baseSize * sizeScale.coerceIn(0.55f, 1.15f)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(sz).then(if (onClick != null) Modifier.clickable(remember { MutableInteractionSource() }, null, onClick = onClick) else Modifier)
+    ) {
+        Canvas(Modifier.size(sz)) {
+            val r = (size.minDimension / 2f) * 0.72f * pulse
+            val center = Offset(size.width / 2f, size.height / 2f)
+
+            drawCircle(Brush.radialGradient(listOf(c1.copy(0.45f), c2.copy(0.16f), Color.Transparent), center, r * 1.45f), r * 1.45f, center)
+
+            when (orbType) {
+                OrbType.CLASSIC -> {
+                    for (i in 0 until 68) {
+                        val t = Math.toRadians(i * 14.0 + angle); val ph = Math.toRadians(i * 27.0 + angle * 0.6)
+                        val rr = r * (0.45f + 0.5f * ((i % 7) / 7f))
+                        drawCircle(if (i % 2 == 0) c1 else c2, 2.5f + (i % 3), Offset(center.x + (rr * cos(t) * sin(ph)).toFloat(), center.y + (rr * sin(t)).toFloat()))
+                    }
+                    rotate(angle, center) {
+                        drawOval(Brush.sweepGradient(listOf(c1, c2, c1)), Offset(center.x - r, center.y - r * 0.42f), Size(r * 2f, r * 0.84f), style = Stroke(3.5f))
+                    }
+                }
+                OrbType.ENERGY -> for (k in 1..4) rotate(angle * (if (k % 2 == 0) 1f else -1.2f) + k * 35f, center) {
+                    drawOval(if (k % 2 == 0) c1.copy(0.75f) else c2.copy(0.6f), Offset(center.x - r * 0.95f, center.y - r * (0.35f + k * 0.08f)), Size(r * 1.9f, r * (0.7f + k * 0.16f)), style = Stroke(4f))
+                }
+                OrbType.NEON -> {
+                    drawCircle(Brush.sweepGradient(listOf(c1, c2, Color.White, c1)), r * 0.95f, center, style = Stroke(8f))
+                    drawCircle(c1.copy(0.25f), r * 0.78f, center)
+                }
+            }
+            if (showMic) drawCircle(Brush.linearGradient(listOf(c1, c2)), r * 0.46f, center)
+        }
+        if (showMic) Icon(Icons.Rounded.Mic, "Talk", tint = Color.White, modifier = Modifier.size(30.dp))
+    }
+}
+
+@Composable
+fun PremiumFeatureCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent1: Color,
+    accent2: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(Brush.linearGradient(listOf(accent1.copy(0.22f), accent2.copy(0.08f), CardDark)))
+            .border(1.dp, Brush.linearGradient(listOf(accent1.copy(0.65f), accent2.copy(0.25f))), RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .padding(16.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(accent1, accent2)))
+        ) {
+            Icon(icon, title, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text(subtitle, color = TextMuted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+fun KruzoBottomBar(
+    route: String,
+    cfg: KruzoConfig,
+    isListening: Boolean,
+    isSpeaking: Boolean,
+    onNav: (String) -> Unit,
+    onOrb: () -> Unit
+) {
+    val p = cfg.palette
+    Box(contentAlignment = Alignment.BottomCenter, modifier = Modifier.fillMaxWidth().height(84.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.SpaceAround,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().height(62.dp).background(Color(0xFF0B0B12)).border(1.dp, Color(0xFF232330))
+        ) {
+            NavBtn("Home", Icons.Rounded.Home, route == "home", p.primary) { onNav("home") }
+            NavBtn("Chat", Icons.Rounded.ChatBubbleOutline, route == "chat", p.primary) { onNav("chat") }
+            Spacer(Modifier.width(64.dp))
+            NavBtn("Lens", Icons.Rounded.PhotoCamera, route == "lens", p.primary) { onNav("lens") }
+            NavBtn("Settings", Icons.Rounded.Settings, route == "settings", p.primary) { onNav("settings") }
+        }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.align(Alignment.TopCenter).size(64.dp).clip(CircleShape).background(BgAmoled)
+                .border(2.dp, Brush.linearGradient(listOf(p.primary, p.secondary)), CircleShape)
+        ) {
+            KruzoOrb(cfg.orbType, cfg.orbHue, 0.72f, isListening, isSpeaking, 54.dp, false, onOrb)
+        }
+    }
+}
+
+@Composable
+private fun NavBtn(label: String, icon: ImageVector, sel: Boolean, activeColor: Color, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick).padding(6.dp)) {
+        Icon(icon, label, tint = if (sel) activeColor else TextMuted, modifier = Modifier.size(22.dp))
+        Text(label, color = if (sel) activeColor else TextMuted, fontSize = 11.sp)
+    }
+}
+===== END FILE =====
+
+===== FILE: KruzoAI/app/src/main/java/com/kruzo/ai/ui/KruzoScreens.kt =====
+package com.kruzo.ai.ui
+
+import android.graphics.Bitmap
+import android.util.Base64
+import androidx.camera.core.*
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.label.ImageLabeling
+import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.kruzo.ai.data.*
+import kotlinx.coroutines.*
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+
+@Composable
+fun HomeScreen(
+    cfg: KruzoConfig, isListening: Boolean, isSpeaking: Boolean, live: Boolean, offline: Boolean, reply: String,
+    onMic: () -> Unit, onSend: (String) -> Unit, onNav: (String) -> Unit, onPickPalette: (KruzoPalette) -> Unit
+) {
+    var input by remember { mutableStateOf("") }
+    val p = cfg.palette
+
+    Column(
+        modifier = Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(p.primary.copy(0.14f), BgAmoled, BgAmoled)))
+            .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text("KRUZO AI", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    when { live -> "Gemini Live Voice Active"; offline -> "Offline Mode Ready • Local Tasks Active"; else -> "How can I assist you today?" },
+                    color = if (offline) Color(0xFF4ADE80) else p.secondary, fontSize = 13.sp
+                )
+            }
+            // Quick multi-color theme switcher dots right on Home!
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                KruzoPalette.entries.forEach { pal ->
+                    Box(
+                        modifier = Modifier.size(22.dp).clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(pal.primary, pal.secondary)))
+                            .border(2.dp, if (cfg.palette == pal) Color.White else Color.Transparent, CircleShape)
+                            .clickable { onPickPalette(pal) }
+                    )
+                }
+            }
+        }
+
+        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+            KruzoOrb(cfg.orbType, cfg.orbHue, cfg.orbSize, isListening, isSpeaking, onClick = onMic)
+        }
+
+        if (reply.isNotBlank()) {
+            Box(
+                Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp))
+                    .background(p.cardTint).border(1.dp, p.primary.copy(0.5f), RoundedCornerShape(16.dp)).padding(14.dp)
+            ) { Text(reply, color = Color.White, fontSize = 14.sp) }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(CardDark)
+                .border(1.dp, p.primary.copy(0.35f), RoundedCornerShape(18.dp)).padding(horizontal = 12.dp)
+        ) {
+            TextField(
+                value = input, onValueChange = { input = it },
+                placeholder = { Text("Ask KRUZO anything...", color = TextMuted) },
+                colors = TextFieldDefaults.colors(Color.White, Color.White, focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+                modifier = Modifier.weight(1f), singleLine = true
+            )
+            IconButton(onClick = { if (input.isNotBlank()) { onSend(input); input = "" } }) {
+                Icon(Icons.AutoMirrored.Rounded.Send, "Send", tint = p.primary)
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        // Multi-color vibrant feature cards
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PremiumFeatureCard("Voice Mode", "Human-Like Orb", Icons.Rounded.GraphicEq, p.primary, p.secondary, Modifier.weight(1f)) { onMic() }
+            PremiumFeatureCard("Neural Lens", "Offline + AI Scan", Icons.Rounded.PhotoCamera, Color(0xFF00E5FF), Color(0xFF3B82F6), Modifier.weight(1f)) { onNav("lens") }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PremiumFeatureCard("Chat Memory", "Saved History", Icons.Rounded.Forum, Color(0xFF00E676), Color(0xFF00B0FF), Modifier.weight(1f)) { onNav("chat") }
+            PremiumFeatureCard("Aura Control", "Themes & Orb", Icons.Rounded.Tune, Color(0xFFB44CFF), Color(0xFFFF3CAC), Modifier.weight(1f)) { onNav("aura") }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                .background(Brush.horizontalGradient(listOf(p.primary.copy(0.2f), Color(0xFF12121D))))
+                .border(1.dp, p.primary.copy(0.4f), RoundedCornerShape(18.dp)).padding(14.dp)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("NEURAL INSIGHT", color = p.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("Tap the color dots above anytime to switch KRUZO's glowing theme!", color = Color.White, fontSize = 13.sp)
+            }
+            Icon(Icons.Rounded.AutoAwesome, null, tint = p.secondary, modifier = Modifier.size(34.dp))
+        }
+        Spacer(Modifier.height(92.dp))
+    }
+}
+
+@Composable
+fun ChatScreen(
+    messages: List<ChatMessage>, cfg: KruzoConfig, offline: Boolean,
+    onSend: (String) -> Unit, onMic: () -> Unit, onSpeak: (String) -> Unit, onClear: () -> Unit,
+    onEdit: (String, String) -> Unit, onDelete: (String) -> Unit
+) {
+    var txt by remember { mutableStateOf("") }
+    var editingId by remember { mutableStateOf<String?>(null) }
+    var editText by remember { mutableStateOf("") }
+    val p = cfg.palette
+    Column(Modifier.fillMaxSize().background(BgAmoled).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("KRUZO Chat", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(if (offline) "Offline Mode • Device Tasks Active" else "Hybrid AI Ready", color = if (offline) Color(0xFF4ADE80) else p.secondary, fontSize = 12.sp)
+            }
+            IconButton(onClick = onClear) { Icon(Icons.Rounded.DeleteOutline, "Clear", tint = TextMuted) }
+        }
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(messages, key = { it.id }) { m ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.isUser) Arrangement.End else Arrangement.Start) {
+                    Column(
+                        Modifier.widthIn(max = 285.dp).clip(RoundedCornerShape(16.dp))
+                            .background(if (m.isUser) p.primary.copy(0.26f) else CardDark)
+                            .border(1.dp, if (m.isUser) p.primary.copy(0.6f) else Color(0xFF252532), RoundedCornerShape(16.dp)).padding(12.dp)
+                    ) {
+                        if (editingId == m.id) {
+                            TextField(
+                                value = editText, onValueChange = { editText = it },
+                                colors = TextFieldDefaults.colors(Color.White, Color.White, focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                                Icon(Icons.Rounded.Check, "Save", tint = p.primary, modifier = Modifier.size(20.dp).clickable {
+                                    if (editText.isNotBlank()) onEdit(m.id, editText.trim())
+                                    editingId = null
+                                })
+                                Spacer(Modifier.width(14.dp))
+                                Icon(Icons.Rounded.Close, "Cancel", tint = TextMuted, modifier = Modifier.size(20.dp).clickable { editingId = null })
+                            }
+                        } else {
+                            Text(m.text, color = Color.White, fontSize = 14.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                                Text("${m.tag} • ${m.time}", color = TextMuted, fontSize = 10.sp)
+                                if (!m.isUser) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(Icons.Rounded.VolumeUp, "Speak", tint = p.primary, modifier = Modifier.size(16.dp).clickable { onSpeak(m.text) })
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Icon(Icons.Rounded.Edit, "Edit", tint = TextMuted, modifier = Modifier.size(16.dp).clickable { editText = m.text; editingId = m.id })
+                                Spacer(Modifier.width(8.dp))
+                                Icon(Icons.Rounded.DeleteOutline, "Delete", tint = TextMuted, modifier = Modifier.size(16.dp).clickable { onDelete(m.id) })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 78.dp, top = 6.dp).clip(RoundedCornerShape(18.dp)).background(CardDark).border(1.dp, Color(0xFF282836), RoundedCornerShape(18.dp)).padding(horizontal = 8.dp)
+        ) {
+            IconButton(onClick = onMic) { Icon(Icons.Rounded.Mic, null, tint = p.primary) }
+            TextField(
+                value = txt, onValueChange = { txt = it }, placeholder = { Text("Ask KRUZO...", color = TextMuted) },
+                colors = TextFieldDefaults.colors(Color.White, Color.White, focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+                modifier = Modifier.weight(1f), singleLine = true
+            )
+            IconButton(onClick = { if (txt.isNotBlank()) { onSend(txt); txt = "" } }) { Icon(Icons.AutoMirrored.Rounded.Send, null, tint = p.primary) }
+        }
+    }
+}
+
+@Composable
+fun NeuralLensScreen(cfg: KruzoConfig, onSpeak: (String) -> Unit, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val capture = remember { ImageCapture.Builder().build() }
+    var result by remember { mutableStateOf("Tap Read Text, Objects (Offline), or AI Vision.") }
+    var busy by remember { mutableStateOf(false) }
+    val p = cfg.palette
+
+    fun scan(mode: String) {
+        busy = true; result = "Scanning..."
+        capture.takePicture(ContextCompat.getMainExecutor(ctx), object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureSuccess(img: ImageProxy) {
+                val bmp = img.toBitmap(); val rot = img.imageInfo.rotationDegrees; img.close()
+                when (mode) {
+                    "OCR" -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(InputImage.fromBitmap(bmp, rot))
+                        .addOnSuccessListener { busy = false; result = it.text.ifBlank { "No text detected." }; onSpeak(result) }
+                        .addOnFailureListener { busy = false; result = "Scan failed." }
+                    "OBJ" -> ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS).process(InputImage.fromBitmap(bmp, rot))
+                        .addOnSuccessListener { list -> busy = false; result = list.take(3).joinToString { "${it.text} ${(it.confidence * 100).toInt()}%" }.ifBlank { "Nothing detected." }; onSpeak(result) }
+                        .addOnFailureListener { busy = false; result = "Scan failed." }
+                    else -> if (cfg.apiKey.isBlank()) {
+                        busy = false; result = "Paste a Gemini key in Settings for AI Vision, or use Read Text / Objects offline!"
+                    } else scope.launch(Dispatchers.IO) {
+                        val reply = runCatching {
+                            val small = Bitmap.createScaledBitmap(bmp, 720, (720f * bmp.height / bmp.width).toInt(), true)
+                            val out = ByteArrayOutputStream(); small.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                            val parts = JSONArray().put(JSONObject().put("text", "Describe this image concisely.")).put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))))
+                            val url = "https://generativelanguage.googleapis.com/v1beta/models/${cfg.modelName}:generateContent?key=${cfg.apiKey}"
+                            OkHttpClient().newCall(Request.Builder().url(url).post(JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", parts))).toString().toRequestBody("application/json".toMediaType())).build()).execute().use { r ->
+                                JSONObject(r.body?.string().orEmpty()).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text") ?: "No description."
+                            }
+                        }.getOrElse { "Vision failed." }
+                        withContext(Dispatchers.Main) { busy = false; result = reply; onSpeak(reply) }
+                    }
+                }
+            }
+            override fun onError(e: ImageCaptureException) { busy = false; result = "Camera error." }
+        })
+    }
+
+    Column(Modifier.fillMaxSize().background(BgAmoled).padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White) }
+            Text("NEURAL LENS", color = p.primary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            Text("OFFLINE READY", color = Color(0xFF4ADE80), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+        Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(20.dp)).border(2.dp, p.primary, RoundedCornerShape(20.dp))) {
+            AndroidView({ c ->
+                PreviewView(c).apply {
+                    ProcessCameraProvider.getInstance(c).let { f ->
+                        f.addListener({
+                            val prov = f.get()
+                            val prev = Preview.Builder().build().also { it.surfaceProvider = surfaceProvider }
+                            prov.unbindAll(); prov.bindToLifecycle(c as LifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, prev, capture)
+                        }, ContextCompat.getMainExecutor(c))
+                    }
+                }
+            }, Modifier.fillMaxSize())
+            if (busy) CircularProgressIndicator(color = p.primary, modifier = Modifier.align(Alignment.Center))
+        }
+        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(14.dp)).background(CardDark).padding(12.dp)) {
+            Text(result, color = Color.White, fontSize = 13.sp, maxLines = 4)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 74.dp)) {
+            Button({ scan("OCR") }, Modifier.weight(1f), colors = ButtonDefaults.buttonColors(CardDark)) { Text("Read Text", fontSize = 12.sp) }
+            Button({ scan("OBJ") }, Modifier.weight(1f), colors = ButtonDefaults.buttonColors(CardDark)) { Text("Objects", fontSize = 12.sp) }
+            Button({ scan("AI") }, Modifier.weight(1f), colors = ButtonDefaults.buttonColors(p.primary)) { Text("AI Vision", fontSize = 12.sp) }
+        }
+    }
+}
+
+@Composable
+fun OrbCustomScreen(cfg: KruzoConfig, onSave: (OrbType, Float, Float, Boolean) -> Unit, onBack: () -> Unit) {
+    var type by remember { mutableStateOf(cfg.orbType) }
+    var size by remember { mutableStateOf(cfg.orbSize) }
+    var hue by remember { mutableStateOf(cfg.orbHue) }
+    var border by remember { mutableStateOf(cfg.auraBorderMode) }
+    val p = cfg.palette
+
+    Column(Modifier.fillMaxSize().background(BgAmoled).verticalScroll(rememberScrollState()).padding(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White) }
+            Text("Orb Customization", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
+        Box(Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(18.dp)).background(CardDark), contentAlignment = Alignment.Center) {
+            KruzoOrb(type, hue, size, false, false, 165.dp, false)
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OrbType.entries.forEach { t ->
+                Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (type == t) p.primary else CardDark).clickable { type = t }.padding(10.dp), contentAlignment = Alignment.Center) {
+                    Text(t.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("Orb Size", color = Color.White); Slider(size, { size = it }, valueRange = 0.6f..1.15f)
+        Text("Orb Color Hue", color = Color.White); Slider(hue, { hue = it }, valueRange = 0f..360f)
+        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Brush.horizontalGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red))))
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardDark).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Aura Border Mode", color = Color.White, modifier = Modifier.weight(1f))
+            Switch(border, { border = it })
+        }
+        Spacer(Modifier.height(16.dp))
+        Button({ onSave(type, size, hue, border); onBack() }, Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(p.primary)) {
+            Text("Apply Orb Style", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+fun AuraControlScreen(cfg: KruzoConfig, onPalette: (KruzoPalette) -> Unit, onToggle: (String, Boolean) -> Unit, onBack: () -> Unit) {
+    val p = cfg.palette
+    Column(Modifier.fillMaxSize().background(BgAmoled).padding(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White) }
+            Text("AURA CONTROL", color = p.primary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("Premium Color Themes", color = TextMuted, fontSize = 13.sp)
+        Spacer(Modifier.height(8.dp))
+        KruzoPalette.entries.forEach { pal ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp))
+                    .background(if (cfg.palette == pal) pal.cardTint else CardDark)
+                    .border(1.dp, if (cfg.palette == pal) pal.primary else Color.Transparent, RoundedCornerShape(14.dp))
+                    .clickable { onPalette(pal) }.padding(12.dp)
+            ) {
+                Box(Modifier.size(26.dp).clip(CircleShape).background(Brush.linearGradient(listOf(pal.primary, pal.secondary))))
+                Spacer(Modifier.width(12.dp))
+                Text(pal.title, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                if (cfg.palette == pal) Icon(Icons.Rounded.Check, null, tint = pal.primary)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        ToggleRow("Floating System Orb", "Show KRUZO over other apps", cfg.overlayEnabled) { onToggle("overlay", it) }
+        Spacer(Modifier.height(8.dp))
+        ToggleRow("Force Offline Mode", "Run strictly offline on-device", cfg.forceOfflineMode) { onToggle("offline", it) }
+    }
+}
+
+@Composable
+fun SettingsScreen(cfg: KruzoConfig, onNav: (String) -> Unit, onToggle: (String, Boolean) -> Unit) {
+    val p = cfg.palette
+    Column(Modifier.fillMaxSize().background(BgAmoled).verticalScroll(rememberScrollState()).padding(18.dp)) {
+        Text("Settings", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("Customize KRUZO AI", color = TextMuted, fontSize = 13.sp)
+        Spacer(Modifier.height(14.dp))
+        SettingRow("API & Cloud Keys", "${cfg.provider.name} • ${if (cfg.apiKey.isBlank()) "No Key (Offline Voice)" else "Key Active"}", Icons.Rounded.CloudQueue, p.primary) { onNav("api") }
+        SettingRow("Orb Customization", "Style, size, hue & glow", Icons.Rounded.Palette, Color(0xFF00E5FF)) { onNav("orb") }
+        SettingRow("Aura Themes & Overlay", "5 Color Themes + Floating Orb", Icons.Rounded.Tune, Color(0xFFB44CFF)) { onNav("aura") }
+        Spacer(Modifier.height(10.dp))
+        ToggleRow("Force Offline Mode", "Zero internet mode for normal phone tasks", cfg.forceOfflineMode) { onToggle("offline", it) }
+        Spacer(Modifier.height(8.dp))
+        ToggleRow("Floating Orb Over Apps", "Draw glowing KRUZO orb everywhere", cfg.overlayEnabled) { onToggle("overlay", it) }
+        Spacer(Modifier.height(92.dp))
+    }
+}
+
+@Composable
+fun ApiSetupScreen(cfg: KruzoConfig, onSave: (AiProvider, String, String, String, Boolean, String) -> Unit, onBack: () -> Unit) {
+    var prov by remember { mutableStateOf(cfg.provider) }
+    var key by remember { mutableStateOf(cfg.apiKey) }
+    var model by remember { mutableStateOf(cfg.modelName) }
+    var url by remember { mutableStateOf(cfg.customEndpoint) }
+    var live by remember { mutableStateOf(cfg.useGeminiLiveVoice) }
+    var voice by remember { mutableStateOf(cfg.geminiVoiceName) }
+    val p = cfg.palette
+
+    Column(Modifier.fillMaxSize().background(BgAmoled).verticalScroll(rememberScrollState()).padding(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White) }
+            Text("API & Voice Setup", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
+        AiProvider.entries.forEach { item ->
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(12.dp)).background(if (prov == item) p.cardTint else CardDark).clickable { prov = item; model = item.defaultModel }.padding(10.dp)) {
+                RadioButton(prov == item, { prov = item; model = item.defaultModel })
+                Text(item.label, color = Color.White, fontSize = 13.sp)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(key, { key = it }, label = { Text("Paste Any API Key (Blank = Offline Mode)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(model, { model = it }, label = { Text("Model ID") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        if (prov == AiProvider.CUSTOM) {
+            Spacer(Modifier.height(8.dp)); OutlinedTextField(url, { url = it }, label = { Text("Custom Endpoint URL") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        }
+        if (prov == AiProvider.GEMINI) {
+            Spacer(Modifier.height(10.dp))
+            ToggleRow("Gemini Live Voice", "Real-time human spoken conversation", live) { live = it }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                listOf("Aoede", "Kore", "Puck", "Charon").forEach { v -> FilterChip(voice == v, { voice = v }, { Text(v) }) }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Button({ onSave(prov, key, model, url, live, voice); onBack() }, Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(p.primary)) {
+            Text("Save & Connect", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(title: String, sub: String, icon: ImageVector, color: Color, onClick: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(16.dp)).background(CardDark).clickable(onClick = onClick).padding(14.dp)) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(color.copy(0.2f)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = color, modifier = Modifier.size(20.dp)) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) { Text(title, color = Color.White, fontWeight = FontWeight.SemiBold); Text(sub, color = TextMuted, fontSize = 12.sp) }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = TextMuted)
+    }
+}
+
+@Composable
+private fun ToggleRow(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardDark).padding(14.dp)) {
+        Column(Modifier.weight(1f)) { Text(title, color = Color.White, fontWeight = FontWeight.SemiBold); Text(sub, color = TextMuted, fontSize = 12.sp) }
+        Switch(checked, onChange)
+    }
+}
+===== END FILE =====

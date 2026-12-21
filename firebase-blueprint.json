@@ -1,0 +1,157 @@
+{
+  "entities": {
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Live remote-control settings readable by signed-in users and writable only by the verified admin email.",
+      "type": "object",
+      "properties": {
+        "welcomeTitle": { "type": "string", "description": "Headline displayed on the sign-in/welcome header (1..80 chars)." },
+        "welcomeSubtitle": { "type": "string", "description": "Subtitle displayed under the welcome title (1..240 chars)." },
+        "announcementEnabled": { "type": "boolean", "description": "Whether the home announcement banner is shown." },
+        "announcementBanner": { "type": "string", "description": "Optional banner announcement text (0..300 chars)." },
+        "termsUrl": { "type": "string", "description": "Optional HTTPS URL for Terms of Service." },
+        "privacyUrl": { "type": "string", "description": "Optional HTTPS URL for Privacy Policy." },
+        "availableVoices": { "type": "array", "description": "Allowed subset of Kore, Puck, Zephyr, Charon, Aoede." },
+        "defaultVoice": { "type": "string", "enum": ["Kore", "Puck", "Zephyr", "Charon", "Aoede"], "description": "Default voice selected from availableVoices." },
+        "assistantInstructions": { "type": "string", "description": "System instruction passed to Gemini (20..2000 chars)." },
+        "cloudAiEnabled": { "type": "boolean", "description": "Feature flag enabling cloud AI replies." },
+        "voiceEnabled": { "type": "boolean", "description": "Feature flag enabling voice assistant and live sessions." },
+        "creativeStudioEnabled": { "type": "boolean", "description": "Feature flag enabling AI Image & Video Studio." },
+        "neuralLensEnabled": { "type": "boolean", "description": "Feature flag enabling Neural Lens photo scanning." },
+        "byokModeEnabled": { "type": "boolean", "description": "Feature flag enabling BYOK API key configuration." },
+        "maintenanceMode": { "type": "boolean", "description": "When true, non-admin users see the maintenance screen." },
+        "maintenanceMessage": { "type": "string", "description": "Message shown during maintenance mode (0..300 chars)." },
+        "minAppVersionCode": { "type": "number", "description": "Minimum BuildConfig.VERSION_CODE required for non-admin users." },
+        "dailyAiLimit": { "type": "number", "description": "Max cloud AI requests per UTC day (1..500)." },
+        "maxPromptLength": { "type": "number", "description": "Max allowed prompt character length (100..6000)." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedBy": { "type": "string", "description": "Firebase Auth UID of the verified admin who saved the config." }
+      },
+      "required": [
+        "welcomeTitle",
+        "welcomeSubtitle",
+        "announcementEnabled",
+        "announcementBanner",
+        "termsUrl",
+        "privacyUrl",
+        "availableVoices",
+        "defaultVoice",
+        "assistantInstructions",
+        "cloudAiEnabled",
+        "voiceEnabled",
+        "creativeStudioEnabled",
+        "neuralLensEnabled",
+        "byokModeEnabled",
+        "maintenanceMode",
+        "maintenanceMessage",
+        "minAppVersionCode",
+        "dailyAiLimit",
+        "maxPromptLength",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Per-user profile, voice preference, and explicit consent metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Authentication UID matching the document path." },
+        "displayName": { "type": "string", "description": "User display name shown in the app." },
+        "email": { "type": "string", "description": "Account email address returned by Google Sign-In." },
+        "photoUrl": { "type": "string", "description": "Optional Google profile photo URL." },
+        "preferredVoice": { "type": "string", "enum": ["Kore", "Puck", "Zephyr", "Charon", "Aoede"], "description": "Selected Gemini voice persona." },
+        "saveHistoryEnabled": { "type": "boolean", "description": "Opt-in flag controlling whether text transcripts are written to Firestore." },
+        "termsAccepted": { "type": "boolean", "description": "User accepted Terms of Service and Privacy Policy." },
+        "voiceConsentAccepted": { "type": "boolean", "description": "User explicitly consented to AI voice processing." },
+        "ageConfirmed": { "type": "boolean", "description": "User confirmed meeting the minimum age requirement." },
+        "ageBracket": { "type": "string", "enum": ["13+", "18+"], "description": "Self-confirmed age threshold selected at sign-up." },
+        "consentVersion": { "type": "string", "description": "Version tag for the accepted legal documents." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when the profile was first created." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of the last profile update." }
+      },
+      "required": [
+        "userId", "displayName", "email", "preferredVoice", "saveHistoryEnabled",
+        "termsAccepted", "voiceConsentAccepted", "ageConfirmed", "ageBracket",
+        "consentVersion", "createdAt", "updatedAt"
+      ]
+    },
+    "TranscriptItem": {
+      "title": "TranscriptItem",
+      "description": "Opt-in text-only conversation turn. Raw audio is never stored.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "role": { "type": "string", "enum": ["user", "assistant"], "description": "Speaker role for this transcript line." },
+        "text": { "type": "string", "description": "Plain text transcript content (max 6000 chars)." },
+        "voiceUsed": { "type": "string", "description": "Optional voice name used for assistant replies." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when the transcript turn was saved." }
+      },
+      "required": ["userId", "role", "text", "createdAt"]
+    },
+    "DailyUsage": {
+      "title": "DailyUsage",
+      "description": "Per-user daily AI request counter capped by app_config/public.dailyAiLimit (default 50).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "dateKey": { "type": "string", "description": "UTC date key in YYYY-MM-DD format." },
+        "count": { "type": "number", "description": "Number of AI requests consumed on dateKey (0..500)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when the day counter started." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of the last increment." }
+      },
+      "required": ["userId", "dateKey", "count", "createdAt", "updatedAt"]
+    },
+    "ProblemReport": {
+      "title": "ProblemReport",
+      "description": "User-submitted bug or safety feedback report.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "category": { "type": "string", "description": "Issue category label." },
+        "message": { "type": "string", "description": "User-written problem description." },
+        "appVersion": { "type": "string", "description": "App version string reported by client." },
+        "status": { "type": "string", "enum": ["open", "resolved"], "description": "Report status ('open' on creation; admin can mark 'resolved')." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when the report was submitted." }
+      },
+      "required": ["userId", "category", "message", "appVersion", "status", "createdAt"]
+    },
+    "ServerUsage": {
+      "title": "ServerUsage",
+      "description": "Backend Admin SDK only rate-limit and burst-control record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "dateKey": { "type": "string", "description": "UTC date key." },
+        "count": { "type": "number", "description": "Daily request count enforced server-side." }
+      },
+      "required": ["userId", "dateKey", "count"]
+    }
+  },
+  "firestore": {
+    "/app_config/public": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Live remote-control configuration document."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Single user profile, consent flags, and cloud voice settings."
+    },
+    "/users/{userId}/transcripts/{transcriptId}": {
+      "schema": { "$ref": "#/entities/TranscriptItem" },
+      "description": "Text-only chat transcripts saved only when saveHistoryEnabled is true."
+    },
+    "/users/{userId}/usage/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyUsage" },
+      "description": "Per-user daily AI request counter capped by remote dailyAiLimit (default 50/day)."
+    },
+    "/problem_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ProblemReport" },
+      "description": "User-submitted problem and safety reports, owner-isolated with verified-admin triage."
+    },
+    "/server_usage/{docId}": {
+      "schema": { "$ref": "#/entities/ServerUsage" },
+      "description": "Locked backend-only quota & burst-limit tracking."
+    }
+  }
+}

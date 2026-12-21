@@ -1,0 +1,330 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Deny everything by default unless explicitly permitted below.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Admin access requires BOTH matching email AND Google email_verified == true.
+    // Prevents spoofing with unverified accounts or client-supplied role fields.
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'nandkishor.palofficiall@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidString(value, minLen, maxLen) {
+      return value is string && value.size() >= minLen && value.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isSafeHttpsOrEmptyUrl(url) {
+      return url is string
+        && url.size() <= 512
+        && (url.size() == 0 || url.matches('^https://[^\\s]+$'));
+    }
+
+    function isValidVoice(voice) {
+      return voice in ['Kore', 'Puck', 'Zephyr', 'Charon', 'Aoede'];
+    }
+
+    function isValidAgeBracket(bracket) {
+      return bracket in ['13+', '18+'];
+    }
+
+    function currentDailyLimitCap() {
+      return exists(/databases/$(database)/documents/app_config/public)
+        ? get(/databases/$(database)/documents/app_config/public).data.dailyAiLimit
+        : 50;
+    }
+
+    function isValidAppConfig(data) {
+      return data.keys().hasAll([
+          'welcomeTitle',
+          'welcomeSubtitle',
+          'announcementEnabled',
+          'announcementBanner',
+          'termsUrl',
+          'privacyUrl',
+          'availableVoices',
+          'defaultVoice',
+          'assistantInstructions',
+          'cloudAiEnabled',
+          'voiceEnabled',
+          'creativeStudioEnabled',
+          'neuralLensEnabled',
+          'byokModeEnabled',
+          'maintenanceMode',
+          'maintenanceMessage',
+          'minAppVersionCode',
+          'dailyAiLimit',
+          'maxPromptLength',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'welcomeTitle',
+          'welcomeSubtitle',
+          'announcementEnabled',
+          'announcementBanner',
+          'termsUrl',
+          'privacyUrl',
+          'availableVoices',
+          'defaultVoice',
+          'assistantInstructions',
+          'cloudAiEnabled',
+          'voiceEnabled',
+          'creativeStudioEnabled',
+          'neuralLensEnabled',
+          'byokModeEnabled',
+          'maintenanceMode',
+          'maintenanceMessage',
+          'minAppVersionCode',
+          'dailyAiLimit',
+          'maxPromptLength',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && isValidString(data.welcomeTitle, 1, 80)
+        && isValidString(data.welcomeSubtitle, 1, 240)
+        && data.announcementEnabled is bool
+        && isValidString(data.announcementBanner, 0, 300)
+        && isSafeHttpsOrEmptyUrl(data.termsUrl)
+        && isSafeHttpsOrEmptyUrl(data.privacyUrl)
+        && data.availableVoices is list
+        && data.availableVoices.size() >= 1
+        && data.availableVoices.size() <= 5
+        && data.availableVoices.hasOnly(['Kore', 'Puck', 'Zephyr', 'Charon', 'Aoede'])
+        && isValidVoice(data.defaultVoice)
+        && data.defaultVoice in data.availableVoices
+        && isValidString(data.assistantInstructions, 20, 2000)
+        && data.cloudAiEnabled is bool
+        && data.voiceEnabled is bool
+        && data.creativeStudioEnabled is bool
+        && data.neuralLensEnabled is bool
+        && data.byokModeEnabled is bool
+        && data.maintenanceMode is bool
+        && isValidString(data.maintenanceMessage, 0, 300)
+        && data.minAppVersionCode is int
+        && data.minAppVersionCode >= 1
+        && data.minAppVersionCode <= 100000
+        && data.dailyAiLimit is int
+        && data.dailyAiLimit >= 1
+        && data.dailyAiLimit <= 500
+        && data.maxPromptLength is int
+        && data.maxPromptLength >= 100
+        && data.maxPromptLength <= 6000
+        && data.updatedAt is timestamp
+        && data.updatedAt <= request.time
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'userId',
+          'displayName',
+          'email',
+          'preferredVoice',
+          'saveHistoryEnabled',
+          'termsAccepted',
+          'voiceConsentAccepted',
+          'ageConfirmed',
+          'ageBracket',
+          'consentVersion',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'displayName',
+          'email',
+          'photoUrl',
+          'preferredVoice',
+          'saveHistoryEnabled',
+          'termsAccepted',
+          'voiceConsentAccepted',
+          'ageConfirmed',
+          'ageBracket',
+          'consentVersion',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId == userId
+        && isValidString(data.displayName, 1, 80)
+        && isValidString(data.email, 3, 254)
+        && isValidOptionalString(data, 'photoUrl', 1, 1024)
+        && isValidVoice(data.preferredVoice)
+        && data.saveHistoryEnabled is bool
+        && data.termsAccepted is bool
+        && data.voiceConsentAccepted is bool
+        && data.ageConfirmed is bool
+        && isValidAgeBracket(data.ageBracket)
+        && isValidString(data.consentVersion, 1, 32)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTranscript(data, userId) {
+      return data.keys().hasAll(['userId', 'role', 'text', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'role', 'text', 'voiceUsed', 'createdAt'])
+        && data.userId == userId
+        && data.role in ['user', 'assistant']
+        && isValidString(data.text, 1, 6000)
+        && isValidOptionalString(data, 'voiceUsed', 1, 40)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDailyUsage(data, userId, dateKey) {
+      return data.keys().hasAll(['userId', 'dateKey', 'count', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'dateKey', 'count', 'createdAt', 'updatedAt'])
+        && data.userId == userId
+        && data.dateKey == dateKey
+        && isValidString(data.dateKey, 8, 12)
+        && data.count is int
+        && data.count >= 0
+        && data.count <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProblemReport(data) {
+      return data.keys().hasAll(['userId', 'category', 'message', 'appVersion', 'status', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'category', 'message', 'appVersion', 'status', 'createdAt'])
+        && isValidString(data.userId, 1, 128)
+        && isValidString(data.category, 1, 60)
+        && isValidString(data.message, 5, 2000)
+        && isValidString(data.appVersion, 1, 40)
+        && data.status in ['open', 'resolved']
+        && data.createdAt is timestamp;
+    }
+
+    // Remote-control public settings:
+    // Signed-in users can read ONLY /app_config/public.
+    // ONLY the verified admin account can create or update.
+    match /app_config/{docId} {
+      allow get: if isSignedIn() && docId == 'public';
+      allow list: if false;
+      allow create: if isAdmin() && docId == 'public' && isValidAppConfig(incoming());
+      allow update: if isAdmin() && docId == 'public' && isValidAppConfig(incoming());
+      allow delete: if false;
+    }
+
+    // User-owned profiles and subcollections (strictly isolated per UID).
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().termsAccepted == true
+        && incoming().voiceConsentAccepted == true
+        && incoming().ageConfirmed == true
+        && incoming().createdAt <= request.time
+        && incoming().updatedAt <= request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt <= request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'email',
+          'photoUrl',
+          'preferredVoice',
+          'saveHistoryEnabled',
+          'termsAccepted',
+          'voiceConsentAccepted',
+          'ageConfirmed',
+          'ageBracket',
+          'consentVersion',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /transcripts/{transcriptId} {
+        allow get: if isOwner(userId) && isValidId(transcriptId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(transcriptId)
+          && isValidTranscript(incoming(), userId)
+          && incoming().createdAt <= request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(transcriptId);
+      }
+
+      match /usage/{dateKey} {
+        allow get: if isOwner(userId) && isValidId(dateKey);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(dateKey)
+          && isValidDailyUsage(incoming(), userId, dateKey)
+          && incoming().count == 1
+          && incoming().count <= currentDailyLimitCap()
+          && incoming().createdAt <= request.time
+          && incoming().updatedAt <= request.time;
+        allow update: if isOwner(userId)
+          && isValidId(dateKey)
+          && isValidDailyUsage(incoming(), userId, dateKey)
+          && incoming().userId == existing().userId
+          && incoming().dateKey == existing().dateKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().count == existing().count + 1
+          && incoming().count <= currentDailyLimitCap()
+          && incoming().updatedAt <= request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['count', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(dateKey);
+      }
+    }
+
+    // Problem reports: owners can submit/view/delete their own; verified admin can triage.
+    match /problem_reports/{reportId} {
+      allow get: if isValidId(reportId) && (isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(reportId)
+        && isValidProblemReport(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt <= request.time;
+      allow update: if isAdmin()
+        && isValidId(reportId)
+        && isValidProblemReport(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isValidId(reportId) && (isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid));
+    }
+
+    // Backend Admin SDK only (Cloud Function rate limits & quotas). Never readable/writable by clients.
+    match /server_usage/{docId} {
+      allow read, write: if false;
+    }
+  }
+}

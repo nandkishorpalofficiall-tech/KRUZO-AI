@@ -1,0 +1,52 @@
+You are a senior Android Kotlin & Firebase engineer preparing the existing Kruzo AI Android app (applicationId: com.aistudio.kruzoai.vqxkzm, namespace: com.example) for final Google Play Store production release.
+
+IMPORTANT RULES:
+- Do NOT break or rewrite existing working features, UI screens, or architecture unless fixing a verified bug, security gap, or release requirement below.
+- Preserve zero JEE references anywhere in app/src/.
+- Keep compileSdk 37, targetSdk 37, minSdk 24, zero Android Lint errors, and passing unit tests.
+
+MY PRODUCTION DETAILS (use these exact values):
+- Company / Operator Name: [COMPANY_NAME]
+- Support & Privacy Email: [CONTACT_EMAIL]
+- Mailing Address: [MAILING_ADDRESS]
+- Governing Law: [GOVERNING_LAW]
+- Minimum Age: [18 or 13]
+- Public Privacy Policy URL: [PRIVACY_POLICY_URL]
+- Public Account Deletion Request URL: [ACCOUNT_DELETION_URL]
+
+COMPLETE THESE FINAL PRODUCTION TASKS IN ORDER:
+
+1. Finalize Legal & Consent Placeholders
+- Replace all [COMPANY_NAME], [CONTACT_EMAIL], [MAILING_ADDRESS], [GOVERNING_LAW], and [MINIMUM_AGE] placeholders across:
+  - app/src/main/java/com/example/legal/PrivacyPolicyContent.kt
+  - app/src/main/java/com/example/legal/TermsOfServiceContent.kt
+  - app/src/main/java/com/example/firebase/UserDataModels.kt
+- Ensure PrivacyPolicyContent.kt Section 9 includes both the in-app deletion path AND the public web account deletion URL ([ACCOUNT_DELETION_URL]) required by Google Play Data Safety, and explicitly states whether /problem_reports/{reportId} documents are deleted or anonymized (userId removed) when a user deletes their account.
+- If MINIMUM_AGE is 18 (recommended for India DPDP compliance without parental consent workflows), update AuthScreen.kt and UserDataModels.kt so the age confirmation gate enforces 18+ consistently; if 13, ensure wording clearly reflects applicable parental consent requirements.
+- Verify that "Report a problem" clearly covers reporting inappropriate/harmful AI-generated responses in AccountSettingsScreen.kt and Legal content.
+
+2. Account Deletion Completeness & Data Safety Consistency
+- Inspect UserRepository.kt and AuthAccountViewModel.kt account deletion flow:
+  - Confirm deletion removes /users/{userId}, /users/{userId}/transcripts/*, /users/{userId}/usage/*, handles /problem_reports owned by userId (delete or strip userId), deletes the Firebase Auth user (handling recent-login re-authentication gracefully via Credential Manager if FirebaseAuthRecentLoginRequiredException occurs), and wipes local DataStore/encrypted BYOK keys.
+- Check firestore.rules to ensure the owner is permitted to clean up or delete their own records cleanly without permission-denied deadlocks during account deletion.
+
+3. Release Security, App Check & R8/ProGuard Verification
+- Inspect AppCheckInit.kt and AndroidManifest / strings / build.gradle.kts:
+  - Verify debug builds use DebugAppCheckProviderFactory (with synchronous .commit() before UI/ViewModels) and release builds safely configure PlayIntegrity / ReCaptchaEnterprise via recaptcha_site_key without crashing if missing.
+  - Audit proguard-rules.pro for Firebase Auth, Firestore, Firebase AI Logic, Credential Manager, Google ID, CameraX, ML Kit, OkHttp, and Kotlin Serialization / Gson models so R8 minifyEnabled = true does not strip required reflection/model classes in release builds.
+  - Verify usesCleartextTraffic="false", allowBackup="false", FileProvider paths, and zero READ_EXTERNAL_STORAGE / READ_MEDIA_IMAGES permissions.
+
+4. Metadata & Store Listing Alignment
+- Update metadata.json description wording so it accurately matches "Trust & Privacy Controls" (removing any stale or unverified compliance claims).
+- Add a brief checklist comment or RELEASE_NOTES.md noting manual Play Console / Firebase Console steps (release keystore SHA-1/SHA-256 in Firebase App Check, Play Integrity API linkage, Data Safety form URLs).
+
+5. Optional Server-Side Quota Hardening (Only if Firebase Functions directory is present or requested)
+- Review CloudVoiceAssistantRepository.kt and firestore.rules for the 50/day UTC quota. If a functions/ folder exists (or create a clean optional Cloud Function template in functions/), show how to enforce the 50/day counter server-side via Firebase Functions + App Check verification so deleting/recreating an account cannot reset daily usage. Do NOT break existing client Firebase AI Logic calls unless explicitly wired and tested.
+
+6. Full Verification Gate
+Run and report exact results for:
+- Gradle compilation (compileDebugKotlin / assembleDebug and release minify dry check)
+- ./gradlew :app:testDebugUnitTest
+- ./gradlew lintDebug
+- Verify 0 remaining placeholder brackets ([COMPANY_NAME], etc.) and 0 JEE strings in app/src/.
+- If Node.js & Firebase CLI are available, run: firebase emulators:exec --only firestore "node --test firestore.test.js"
