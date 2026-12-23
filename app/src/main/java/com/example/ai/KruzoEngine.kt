@@ -13,6 +13,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
+import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -54,6 +55,7 @@ import com.example.data.computeWarmRate
 import com.example.data.offlineGoalBreakdown
 import com.example.data.parseGoalMilestonesFromText
 import com.example.data.todayIsoDate
+import com.example.firebase.EmailOtpAuthHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
@@ -95,7 +97,7 @@ class KruzoEngine(
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    private var tts: TextToSpeech? = TextToSpeech(context, this)
+    private var tts: TextToSpeech? = runCatching { TextToSpeech(context, this) }.getOrNull()
     private var ttsReady = false
     private var recognizer: SpeechRecognizer? = null
 
@@ -104,6 +106,8 @@ class KruzoEngine(
     val isThinking = MutableStateFlow(false)
     val liveConnected = MutableStateFlow(false)
     val audioLevel = MutableStateFlow(0f)
+    val isVoiceMuted = MutableStateFlow(false)
+    var onVoiceUsageSeconds: ((Int) -> Unit)? = null
 
     private var socket: WebSocket? = null
     private var recorder: AudioRecord? = null
@@ -111,6 +115,8 @@ class KruzoEngine(
     private var liveJob: Job? = null
     private var studioJob: Job? = null
     private var studioTrack: AudioTrack? = null
+    private var workerPlayer: MediaPlayer? = null
+    private var workerAudioFile: File? = null
     private var voicePackJob: Job? = null
     private val ttsScope = CoroutineScope(Dispatchers.IO + Job())
 
@@ -303,7 +309,224 @@ class KruzoEngine(
         }
     }
 
+    fun setVoiceMuted(muted: Boolean) {
+        isVoiceMuted.value = muted
+        if (muted) stopSpeaking()
+    }
+
+    fun toggleVoiceMute() {
+        setVoiceMuted(!isVoiceMuted.value)
+    }
+
+    private fun estimateSpokenSeconds(text: String): Int {
+        val words = text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+        return (words / 2.4).toInt().coerceIn(3, 90)
+    }
+
+    /**
+     * Plays human voice audio by calling `POST ${EMAIL_OTP_BASE_URL}/tts` on the Cloudflare Worker.
+     * Supports raw audio streams (`audio/mpeg`, `audio/wav`, `audio/ogg`, `audio/mp4`, `audio/pcm`),
+     * and JSON base64 audio payloads. Respects [isVoiceMuted] and falls back cleanly to Android
+     * [TextToSpeech] (preferring Indian English `en-IN` or Hindi `hi-IN`) if the fetch or playback fails.
+     */
+    fun playHumanVoice(text: String, cfg: KruzoConfig? = null, localeOverride: String? = null) {
+        if (isVoiceMuted.value) return
+        val spokenText = humanizeForSpeech(text)
+        if (spokenText.isEmpty()) return
+
+        if (!localeOverride.isNullOrBlank()) {
+            currentVoiceLocale = localeOverride
+        }
+        val gender = cfg?.voiceGender ?: currentVoiceGender
+        val voiceType = VoiceType.fromGeminiName(cfg?.geminiVoiceName ?: currentVoiceType.geminiName, gender)
+            .let { if (cfg != null && it.gender != gender) VoiceType.fromGeminiName(gender.defaultGeminiVoice, gender) else it }
+        val voiceName = resolveStudioVoiceName(gender, voiceType.geminiName)
+        val tone = cfg?.voiceTone ?: currentVoiceTone
+        val canCallWorker = cfg?.forceOfflineMode != true && isOnline() && spokenText.length <= 1200
+
+        currentVoiceType = voiceType
+        currentVoiceTone = tone
+        currentVoiceGender = gender
+
+        stopSpeaking()
+
+        val estimatedSec = estimateSpokenSeconds(spokenText)
+        if (!canCallWorker) {
+            onVoiceUsageSeconds?.invoke(estimatedSec)
+            speakWithLocalNeuralTts(spokenText, gender, voiceName)
+            return
+        }
+
+        val endpoint = EmailOtpAuthHelper.buildEndpointUrl(EmailOtpAuthHelper.resolveBaseUrl(), "tts")
+        studioJob = ttsScope.launch {
+            val played = fetchAndPlayWorkerTts(
+                endpoint = endpoint,
+                text = spokenText,
+                onPlaybackFailure = {
+                    mainHandler.post {
+                        if (!isVoiceMuted.value) {
+                            onVoiceUsageSeconds?.invoke(estimatedSec)
+                            speakWithLocalNeuralTts(spokenText, gender, voiceName)
+                        }
+                    }
+                }
+            )
+            if (played && !isVoiceMuted.value) {
+                onVoiceUsageSeconds?.invoke(estimatedSec)
+            } else if (!played && isActive && !isVoiceMuted.value) {
+                mainHandler.post {
+                    if (!isVoiceMuted.value) {
+                        onVoiceUsageSeconds?.invoke(estimatedSec)
+                        speakWithLocalNeuralTts(spokenText, gender, voiceName)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun fetchAndPlayWorkerTts(
+        endpoint: String,
+        text: String,
+        onPlaybackFailure: () -> Unit
+    ): Boolean {
+        return runCatching {
+            val payload = JSONObject().put("text", text).toString()
+            val req = Request.Builder()
+                .url(endpoint)
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return false
+                val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
+                val body = resp.body ?: return false
+                val bytes = body.bytes()
+                if (bytes.isEmpty() || isVoiceMuted.value) return false
+
+                if (contentType.contains("application/json")) {
+                    val json = runCatching { JSONObject(String(bytes, Charsets.UTF_8)) }.getOrNull()
+                        ?: return false
+                    val b64 = json.optString("audio").ifBlank {
+                        json.optString("audioBase64").ifBlank { json.optString("data") }
+                    }
+                    if (b64.isBlank()) return false
+                    val decoded = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+                        ?: return false
+                    if (decoded.isEmpty()) return false
+                    val mime = json.optString("mimeType").ifBlank {
+                        json.optString("contentType")
+                    }.lowercase(Locale.US)
+                    return dispatchWorkerAudioBytes(decoded, mime, onPlaybackFailure)
+                }
+
+                if (contentType.startsWith("audio/")) {
+                    return dispatchWorkerAudioBytes(bytes, contentType, onPlaybackFailure)
+                }
+
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun dispatchWorkerAudioBytes(
+        bytes: ByteArray,
+        contentType: String,
+        onPlaybackFailure: () -> Unit
+    ): Boolean {
+        if (isVoiceMuted.value) return true
+        return if (contentType.contains("pcm") || contentType.contains("l16")) {
+            activeVoiceIsNeural.value = true
+            activeVoiceLabel.value = "Human Voice • Cloud"
+            playPcmBytes(bytes)
+            true
+        } else {
+            val ext = when {
+                contentType.contains("wav") -> ".wav"
+                contentType.contains("ogg") -> ".ogg"
+                contentType.contains("mp4") || contentType.contains("m4a") -> ".m4a"
+                else -> ".mp3"
+            }
+            playAudioBytesWithMediaPlayer(bytes, ext, onPlaybackFailure)
+        }
+    }
+
+    private fun playAudioBytesWithMediaPlayer(
+        bytes: ByteArray,
+        extension: String,
+        onPlaybackFailure: () -> Unit
+    ): Boolean {
+        if (isVoiceMuted.value) return true
+        val tempFile = runCatching {
+            File.createTempFile("kruzo_worker_tts_", extension, context.cacheDir).apply {
+                writeBytes(bytes)
+            }
+        }.getOrNull() ?: return false
+
+        val mp = MediaPlayer()
+        return try {
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            AudioAttributes.USAGE_ASSISTANT
+                        } else {
+                            AudioAttributes.USAGE_MEDIA
+                        }
+                    )
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            mp.setDataSource(tempFile.absolutePath)
+            mp.setOnCompletionListener { player ->
+                runCatching { player.release() }
+                runCatching { tempFile.delete() }
+                if (workerPlayer === player) {
+                    workerPlayer = null
+                    workerAudioFile = null
+                    isSpeaking.value = false
+                    audioLevel.value = 0f
+                }
+            }
+            mp.setOnErrorListener { player, _, _ ->
+                runCatching { player.release() }
+                runCatching { tempFile.delete() }
+                if (workerPlayer === player) {
+                    workerPlayer = null
+                    workerAudioFile = null
+                    isSpeaking.value = false
+                    audioLevel.value = 0f
+                }
+                onPlaybackFailure()
+                true
+            }
+            mp.prepare()
+            if (isVoiceMuted.value) {
+                runCatching { mp.release() }
+                runCatching { tempFile.delete() }
+                return true
+            }
+            workerPlayer = mp
+            workerAudioFile = tempFile
+            activeVoiceIsNeural.value = true
+            activeVoiceLabel.value = "Human Voice • Cloud"
+            isSpeaking.value = true
+            audioLevel.value = 0.45f
+            mp.start()
+            true
+        } catch (_: Exception) {
+            runCatching { mp.release() }
+            runCatching { tempFile.delete() }
+            if (workerPlayer === mp) {
+                workerPlayer = null
+                workerAudioFile = null
+                isSpeaking.value = false
+                audioLevel.value = 0f
+            }
+            false
+        }
+    }
+
     fun speak(text: String, cfg: KruzoConfig? = null) {
+        if (isVoiceMuted.value) return
         val spokenText = humanizeForSpeech(text)
         if (spokenText.isEmpty()) return
 
@@ -354,16 +577,24 @@ class KruzoEngine(
                     activeVoiceIsNeural.value = true
                     activeVoiceLabel.value = "Google AI Studio • $voiceName • ${tone.label} (Cached)"
                     playPcmBytes(pcm)
-                } else {
+                } else if (isActive && !isVoiceMuted.value) {
                     mainHandler.post {
-                        speakWithLocalNeuralTts(spokenText, gender, voiceName)
+                        if (!isVoiceMuted.value) {
+                            playHumanVoice(text, cfg)
+                        }
                     }
                 }
             }
             return
         }
 
-        // 3. Offline & uncached fallback: natural human-paced Android neural TTS tuned to voice style
+        // 3. Call Cloudflare Worker /tts human voice (with automatic TextToSpeech fallback)
+        if (cfg?.forceOfflineMode != true && isOnline() && spokenText.length <= 1200) {
+            playHumanVoice(text, cfg)
+            return
+        }
+
+        // 4. Offline & uncached fallback: natural human-paced Android neural TTS tuned to voice style
         speakWithLocalNeuralTts(spokenText, gender, voiceName)
     }
 
@@ -733,6 +964,13 @@ class KruzoEngine(
         studioTrack = null
         runCatching { track?.stop() }
         runCatching { track?.release() }
+        val mp = workerPlayer
+        workerPlayer = null
+        runCatching { mp?.stop() }
+        runCatching { mp?.release() }
+        val tempFile = workerAudioFile
+        workerAudioFile = null
+        runCatching { tempFile?.delete() }
         tts?.stop()
         isSpeaking.value = false
         audioLevel.value = 0f

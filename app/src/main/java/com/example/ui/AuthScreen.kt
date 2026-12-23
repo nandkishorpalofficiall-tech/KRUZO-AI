@@ -3,7 +3,6 @@ package com.example.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,15 +20,18 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,11 +39,14 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,44 +64,123 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.firebase.CloudAssistantConstants
+import com.example.firebase.EmailOtpAuthHelper
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.delay
 
 /**
- * Starry night mountain gradient login & consent screen inspired by the attached design.
- * Cleanly supports both light and dark surface contrast, required consents, age confirmation,
- * AI disclosure, Google Sign-In via Credential Manager, and legal document links.
+ * Email OTP-only login & consent screen.
+ * No other sign-in options are shown or supported.
+ *
+ * Step 1: Enter email + accept required consents -> Send 6-digit OTP to email.
+ * Step 2: Enter 6-digit OTP code -> Verify & Sign In (with resend cooldown & change email).
  */
 @Composable
 fun AuthScreen(
     existingSignedInUser: FirebaseUser?,
     isLoading: Boolean,
     errorMessage: String?,
+    statusMessage: String? = null,
+    otpSentToEmail: String? = null,
+    resendCooldownSeconds: Int = 0,
     isDarkTheme: Boolean,
     welcomeTitle: String = "HELLO & WELCOME",
-    welcomeSubtitle: String = "Sign in to chat with Kruzo AI, pick your favorite voice, and control your privacy settings.",
+    welcomeSubtitle: String = "Sign in with your email OTP to chat with Kruzo AI, pick your voice, and manage your privacy.",
     availableVoices: List<String> = CloudAssistantConstants.CLOUD_VOICES,
-    onContinueWithGoogle: (ageBracket: String) -> Unit,
+    onSendEmailOtp: (email: String, ageBracket: String) -> Unit,
+    onVerifyEmailOtp: (email: String, code: String, ageBracket: String) -> Unit,
+    onChangeEmail: () -> Unit,
     onSaveConsentForCurrentUser: (ageBracket: String) -> Unit,
+    onSignOutCurrentUser: () -> Unit = {},
     onOpenPrivacyPolicy: () -> Unit,
     onOpenTermsOfService: () -> Unit
 ) {
+    var emailInput by rememberSaveable { mutableStateOf(otpSentToEmail.orEmpty()) }
+    var otpCode by rememberSaveable { mutableStateOf("") }
+    var localError by rememberSaveable { mutableStateOf<String?>(null) }
     var termsAccepted by rememberSaveable { mutableStateOf(false) }
     var voiceConsentAccepted by rememberSaveable { mutableStateOf(false) }
     var ageConfirmed by rememberSaveable { mutableStateOf(false) }
     var ageBracket by rememberSaveable { mutableStateOf("18+") }
+    var remainingCooldown by rememberSaveable(otpSentToEmail, resendCooldownSeconds) {
+        mutableIntStateOf(resendCooldownSeconds.coerceAtLeast(0))
+    }
 
-    val canProceed = termsAccepted && voiceConsentAccepted && ageConfirmed && !isLoading
+    LaunchedEffect(otpSentToEmail) {
+        if (!otpSentToEmail.isNullOrBlank()) {
+            emailInput = otpSentToEmail
+            otpCode = ""
+            localError = null
+        }
+    }
+
+    LaunchedEffect(remainingCooldown) {
+        if (remainingCooldown > 0) {
+            delay(1000L)
+            remainingCooldown -= 1
+        }
+    }
+
+    val isOtpStep = existingSignedInUser == null && !otpSentToEmail.isNullOrBlank()
+    val allConsentsChecked = termsAccepted && voiceConsentAccepted && ageConfirmed
+    val activeError = localError ?: errorMessage
 
     val cardBg = if (isDarkTheme) Color(0xFF15172B) else Color(0xFFFFFFFF)
     val cardText = if (isDarkTheme) Color(0xFFF3F5FF) else Color(0xFF1A1E36)
     val cardMuted = if (isDarkTheme) Color(0xFFB3BBD9) else Color(0xFF5A6282)
     val pillBg = if (isDarkTheme) Color(0xFF232746) else Color(0xFFE7EEF6)
+    val accentBlue = if (isDarkTheme) Color(0xFF6AE2FF) else Color(0xFF4259C9)
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = cardText,
+        unfocusedTextColor = cardText,
+        focusedBorderColor = accentBlue,
+        unfocusedBorderColor = cardMuted.copy(alpha = 0.45f),
+        focusedLabelColor = accentBlue,
+        unfocusedLabelColor = cardMuted,
+        cursorColor = accentBlue,
+        focusedLeadingIconColor = accentBlue,
+        unfocusedLeadingIconColor = cardMuted
+    )
+
+    fun submitEmailStep() {
+        val normalized = EmailOtpAuthHelper.normalizeEmail(emailInput)
+        if (!EmailOtpAuthHelper.isValidEmail(normalized)) {
+            localError = "Enter a valid email address."
+            return
+        }
+        if (!allConsentsChecked) {
+            localError = "Check all 3 boxes above to continue."
+            return
+        }
+        localError = null
+        onSendEmailOtp(normalized, ageBracket)
+    }
+
+    fun submitOtpStep() {
+        val targetEmail = otpSentToEmail ?: return
+        val cleanCode = otpCode.trim()
+        if (!EmailOtpAuthHelper.isValidOtpCode(cleanCode)) {
+            localError = "Enter the 6-digit OTP code from your email."
+            return
+        }
+        localError = null
+        onVerifyEmailOtp(targetEmail, cleanCode, ageBracket)
+    }
+
+    val canSubmitPrimary = when {
+        isLoading -> false
+        existingSignedInUser != null -> allConsentsChecked
+        isOtpStep -> otpCode.length == 6
+        else -> allConsentsChecked && emailInput.isNotBlank()
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         StarryMountainBackdrop(modifier = Modifier.fillMaxSize())
@@ -110,7 +195,6 @@ fun AuthScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 24.dp)
         ) {
-            // Centered card matching the starry-mountain reference composition
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -119,12 +203,12 @@ fun AuthScreen(
                     .clip(RoundedCornerShape(14.dp))
                     .background(cardBg)
             ) {
-                // Hero header banner featuring the user's glowing AI orb & soundwave artwork
+                // Hero header banner featuring the glowing AI orb artwork
                 Box(
                     contentAlignment = Alignment.BottomCenter,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp)
+                        .height(210.dp)
                         .background(Color.Black)
                 ) {
                     Image(
@@ -133,7 +217,6 @@ fun AuthScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    // Subtle gradient scrim so text remains razor sharp over the neon waves
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -173,7 +256,7 @@ fun AuthScreen(
                     }
                 }
 
-                // Card Body
+                // Card Body — Email OTP ONLY
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -181,7 +264,11 @@ fun AuthScreen(
                         .padding(horizontal = 22.dp, vertical = 22.dp)
                 ) {
                     Text(
-                        text = if (existingSignedInUser == null) "USER LOGIN" else "CONSENT & SETUP",
+                        text = when {
+                            existingSignedInUser != null -> "CONSENT & SETUP"
+                            isOtpStep -> "ENTER EMAIL OTP"
+                            else -> "EMAIL OTP LOGIN"
+                        },
                         color = cardText,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -189,177 +276,302 @@ fun AuthScreen(
                     )
                     Spacer(Modifier.height(14.dp))
 
-                    // Pill status row mimicking reference icon input fields
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(50))
-                            .background(pillBg)
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AccountCircle,
-                            contentDescription = null,
-                            tint = if (isDarkTheme) Color(0xFF6AE2FF) else Color(0xFF4259C9),
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = existingSignedInUser?.email ?: "Google account sign-in",
-                            color = cardText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1
-                        )
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    // Voice pill row
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(50))
-                            .background(pillBg)
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Mic,
-                            contentDescription = null,
-                            tint = if (isDarkTheme) Color(0xFF6AE2FF) else Color(0xFF4259C9),
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "Voices: ${availableVoices.joinToString(", ")}",
-                            color = cardMuted,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1
-                        )
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-
-                    // Age confirmation selector (13+ / 18+)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Age limit:",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = cardMuted
-                        )
-                        CloudAssistantConstants.AGE_BRACKETS.forEach { bracket ->
-                            FilterChip(
-                                selected = ageBracket == bracket,
-                                onClick = { ageBracket = bracket },
-                                label = { Text(bracket) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Color(0xFF4259C9),
-                                    selectedLabelColor = Color.White,
-                                    labelColor = cardText
-                                ),
-                                modifier = Modifier.testTag("age_chip_$bracket")
-                            )
-                        }
-                    }
-
-                    // Required consent checkboxes
-                    ConsentCheckRow(
-                        checked = termsAccepted,
-                        onCheckedChange = { termsAccepted = it },
-                        textColor = cardText,
-                        testTag = "checkbox_terms"
-                    ) {
-                        Column {
-                            Text(
-                                text = "I agree to the Terms of Service and Privacy Policy",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cardText
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    text = "Read Terms",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        textDecoration = TextDecoration.Underline
-                                    ),
-                                    color = Color(0xFF3E63DD),
-                                    modifier = Modifier
-                                        .clickable(onClick = onOpenTermsOfService)
-                                        .padding(vertical = 4.dp)
-                                        .testTag("signup_terms_link")
+                    when {
+                        existingSignedInUser != null -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(50))
+                                    .background(pillBg)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MarkEmailRead,
+                                    contentDescription = null,
+                                    tint = accentBlue,
+                                    modifier = Modifier.size(22.dp)
                                 )
+                                Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = "Read Privacy",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        textDecoration = TextDecoration.Underline
-                                    ),
-                                    color = Color(0xFF3E63DD),
+                                    text = existingSignedInUser.email ?: "Verified email account",
+                                    color = cardText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        isOtpStep -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(pillBg)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MarkEmailRead,
+                                    contentDescription = null,
+                                    tint = accentBlue,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Code sent to",
+                                        color = cardMuted,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                    Text(
+                                        text = EmailOtpAuthHelper.maskEmail(otpSentToEmail.orEmpty()),
+                                        color = cardText,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        localError = null
+                                        otpCode = ""
+                                        onChangeEmail()
+                                    },
+                                    enabled = !isLoading,
                                     modifier = Modifier
-                                        .clickable(onClick = onOpenPrivacyPolicy)
-                                        .padding(vertical = 4.dp)
-                                        .testTag("signup_privacy_link")
+                                        .heightIn(min = 48.dp)
+                                        .testTag("change_email_button")
+                                ) {
+                                    Text("Change", color = accentBlue, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+
+                            Spacer(Modifier.height(14.dp))
+
+                            OutlinedTextField(
+                                value = otpCode,
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }.take(6)
+                                    otpCode = digits
+                                    if (localError != null) localError = null
+                                },
+                                label = { Text("6-digit OTP code") },
+                                placeholder = { Text("123456") },
+                                singleLine = true,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Pin,
+                                        contentDescription = null
+                                    )
+                                },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { if (canSubmitPrimary) submitOtpStep() }
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = fieldColors,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("otp_code_input")
+                            )
+
+                            if (!statusMessage.isNullOrBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = statusMessage,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accentBlue,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+
+                        else -> {
+                            OutlinedTextField(
+                                value = emailInput,
+                                onValueChange = { raw ->
+                                    emailInput = raw
+                                    if (localError != null) localError = null
+                                },
+                                label = { Text("Email address") },
+                                placeholder = { Text("you@example.com") },
+                                singleLine = true,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Email,
+                                        contentDescription = null
+                                    )
+                                },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Email,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { submitEmailStep() }
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = fieldColors,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("email_otp_input")
+                            )
+
+                            Spacer(Modifier.height(10.dp))
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(50))
+                                    .background(pillBg)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = null,
+                                    tint = accentBlue,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "Voices: ${availableVoices.joinToString(", ")}",
+                                    color = cardMuted,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1
                                 )
                             }
                         }
                     }
 
-                    ConsentCheckRow(
-                        checked = voiceConsentAccepted,
-                        onCheckedChange = { voiceConsentAccepted = it },
-                        textColor = cardText,
-                        testTag = "checkbox_voice_consent"
-                    ) {
-                        Text(
-                            text = "I consent to voice processing.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cardText
-                        )
+                    // Show consent checklist on Step 1 and for existing signed-in users missing consent
+                    if (!isOtpStep) {
+                        Spacer(Modifier.height(14.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Age limit:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = cardMuted
+                            )
+                            CloudAssistantConstants.AGE_BRACKETS.forEach { bracket ->
+                                FilterChip(
+                                    selected = ageBracket == bracket,
+                                    onClick = { ageBracket = bracket },
+                                    label = { Text(bracket) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Color(0xFF4259C9),
+                                        selectedLabelColor = Color.White,
+                                        labelColor = cardText
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("age_chip_$bracket")
+                                )
+                            }
+                        }
+
+                        ConsentCheckRow(
+                            checked = termsAccepted,
+                            onCheckedChange = { termsAccepted = it },
+                            textColor = cardText,
+                            testTag = "checkbox_terms"
+                        ) {
+                            Column {
+                                Text(
+                                    text = "I agree to the Terms of Service and Privacy Policy",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cardText
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = "Read Terms",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            textDecoration = TextDecoration.Underline
+                                        ),
+                                        color = Color(0xFF3E63DD),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clickable(onClick = onOpenTermsOfService)
+                                            .padding(vertical = 12.dp)
+                                            .testTag("signup_terms_link")
+                                    )
+                                    Text(
+                                        text = "Read Privacy",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            textDecoration = TextDecoration.Underline
+                                        ),
+                                        color = Color(0xFF3E63DD),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clickable(onClick = onOpenPrivacyPolicy)
+                                            .padding(vertical = 12.dp)
+                                            .testTag("signup_privacy_link")
+                                    )
+                                }
+                            }
+                        }
+
+                        ConsentCheckRow(
+                            checked = voiceConsentAccepted,
+                            onCheckedChange = { voiceConsentAccepted = it },
+                            textColor = cardText,
+                            testTag = "checkbox_voice_consent"
+                        ) {
+                            Text(
+                                text = "I consent to voice processing.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cardText
+                            )
+                        }
+
+                        ConsentCheckRow(
+                            checked = ageConfirmed,
+                            onCheckedChange = { ageConfirmed = it },
+                            textColor = cardText,
+                            testTag = "checkbox_age"
+                        ) {
+                            Text(
+                                text = "I confirm I am $ageBracket years or older.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cardText
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isDarkTheme) Color(0xFF212645) else Color(0xFFEEF3FF))
+                                .padding(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                tint = if (isDarkTheme) Color(0xFF7DDFFF) else Color(0xFF3E63DD),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = CloudAssistantConstants.AI_DISCLOSURE_TEXT,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cardMuted,
+                                lineHeight = 16.sp
+                            )
+                        }
                     }
 
-                    ConsentCheckRow(
-                        checked = ageConfirmed,
-                        onCheckedChange = { ageConfirmed = it },
-                        textColor = cardText,
-                        testTag = "checkbox_age"
-                    ) {
-                        Text(
-                            text = "I confirm I am $ageBracket years or older.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cardText
-                        )
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    // AI Disclosure notice
-                    Row(
-                        verticalAlignment = Alignment.Top,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isDarkTheme) Color(0xFF212645) else Color(0xFFEEF3FF))
-                            .padding(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Info,
-                            contentDescription = null,
-                            tint = if (isDarkTheme) Color(0xFF7DDFFF) else Color(0xFF3E63DD),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = CloudAssistantConstants.AI_DISCLOSURE_TEXT,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cardMuted,
-                            lineHeight = 16.sp
-                        )
-                    }
-
-                    if (!errorMessage.isNullOrBlank()) {
+                    if (!activeError.isNullOrBlank()) {
                         Spacer(Modifier.height(10.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -368,6 +580,7 @@ fun AuthScreen(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color(0xFFFFEBEE))
                                 .padding(10.dp)
+                                .testTag("auth_error_banner")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ErrorOutline,
@@ -377,7 +590,7 @@ fun AuthScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = errorMessage,
+                                text = activeError,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFFB71C1C)
                             )
@@ -386,8 +599,7 @@ fun AuthScreen(
 
                     Spacer(Modifier.height(18.dp))
 
-                    // Horizontal gradient pill CTA button matching the reference design
-                    val ctaBrush = if (canProceed) {
+                    val ctaBrush = if (canSubmitPrimary) {
                         Brush.horizontalGradient(
                             listOf(
                                 Color(0xFF3B1B72),
@@ -404,6 +616,18 @@ fun AuthScreen(
                         )
                     }
 
+                    val ctaLabel = when {
+                        existingSignedInUser != null -> "ACCEPT & CONTINUE"
+                        isOtpStep -> "VERIFY & SIGN IN"
+                        else -> "SEND OTP TO EMAIL"
+                    }
+
+                    val ctaTag = when {
+                        existingSignedInUser != null -> "save_consent_button"
+                        isOtpStep -> "verify_otp_button"
+                        else -> "send_otp_button"
+                    }
+
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -411,14 +635,14 @@ fun AuthScreen(
                             .height(50.dp)
                             .clip(RoundedCornerShape(50))
                             .background(ctaBrush)
-                            .clickable(enabled = canProceed) {
-                                if (existingSignedInUser == null) {
-                                    onContinueWithGoogle(ageBracket)
-                                } else {
-                                    onSaveConsentForCurrentUser(ageBracket)
+                            .clickable(enabled = !isLoading && (isOtpStep || allConsentsChecked)) {
+                                when {
+                                    existingSignedInUser != null -> onSaveConsentForCurrentUser(ageBracket)
+                                    isOtpStep -> submitOtpStep()
+                                    else -> submitEmailStep()
                                 }
                             }
-                            .testTag("google_sign_in_button")
+                            .testTag(ctaTag)
                     ) {
                         if (isLoading) {
                             CircularProgressIndicator(
@@ -428,7 +652,7 @@ fun AuthScreen(
                             )
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (canProceed) {
+                                if (canSubmitPrimary) {
                                     Icon(
                                         imageVector = Icons.Rounded.CheckCircle,
                                         contentDescription = null,
@@ -438,11 +662,7 @@ fun AuthScreen(
                                     Spacer(Modifier.width(8.dp))
                                 }
                                 Text(
-                                    text = if (existingSignedInUser == null) {
-                                        "CONTINUE WITH GOOGLE"
-                                    } else {
-                                        "ACCEPT & CONTINUE"
-                                    },
+                                    text = ctaLabel,
                                     color = Color.White,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 13.sp,
@@ -452,7 +672,41 @@ fun AuthScreen(
                         }
                     }
 
-                    if (!canProceed && !isLoading) {
+                    if (isOtpStep) {
+                        Spacer(Modifier.height(6.dp))
+                        val canResend = !isLoading && remainingCooldown == 0
+                        TextButton(
+                            onClick = {
+                                localError = null
+                                onSendEmailOtp(otpSentToEmail.orEmpty(), ageBracket)
+                            },
+                            enabled = canResend,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("resend_otp_button")
+                        ) {
+                            Text(
+                                text = if (remainingCooldown > 0) {
+                                    "Resend OTP in ${remainingCooldown}s"
+                                } else {
+                                    "Resend OTP"
+                                },
+                                color = if (canResend) accentBlue else cardMuted,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else if (existingSignedInUser != null) {
+                        Spacer(Modifier.height(6.dp))
+                        TextButton(
+                            onClick = onSignOutCurrentUser,
+                            enabled = !isLoading,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("auth_sign_out_button")
+                        ) {
+                            Text("Sign out", color = cardMuted)
+                        }
+                    } else if (!allConsentsChecked && !isLoading) {
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = "Check all 3 boxes above to continue.",
@@ -464,7 +718,7 @@ fun AuthScreen(
 
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Secured by Google Sign-In. Raw audio is never saved.",
+                        text = "Sign in using your email OTP only. Codes expire in 5 minutes. Raw audio is never saved.",
                         style = MaterialTheme.typography.labelSmall,
                         color = cardMuted,
                         textAlign = TextAlign.Center
@@ -474,14 +728,15 @@ fun AuthScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // Footer policy links over the dark mountain foreground
             Row(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(
                     onClick = onOpenPrivacyPolicy,
-                    modifier = Modifier.testTag("login_footer_privacy")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("login_footer_privacy")
                 ) {
                     Text(
                         text = "Privacy Policy",
@@ -495,7 +750,9 @@ fun AuthScreen(
                 )
                 TextButton(
                     onClick = onOpenTermsOfService,
-                    modifier = Modifier.testTag("login_footer_terms")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("login_footer_terms")
                 ) {
                     Text(
                         text = "Terms of Service",
@@ -520,6 +777,7 @@ private fun ConsentCheckRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 2.dp)
@@ -542,7 +800,7 @@ private fun ConsentCheckRow(
 
 /**
  * Full-bleed night sky gradient, stars, shooting streaks, glowing cyan clouds,
- * and layered purple mountain silhouettes inspired by the reference artwork.
+ * and layered purple mountain silhouettes.
  */
 @Composable
 private fun StarryMountainBackdrop(modifier: Modifier = Modifier) {
@@ -558,7 +816,6 @@ private fun StarryMountainBackdrop(modifier: Modifier = Modifier) {
         val w = size.width
         val h = size.height
 
-        // Sky gradient: deep indigo top -> violet-blue -> vivid sky cyan horizon
         drawRect(
             brush = Brush.verticalGradient(
                 colorStops = arrayOf(
@@ -571,7 +828,6 @@ private fun StarryMountainBackdrop(modifier: Modifier = Modifier) {
             )
         )
 
-        // Shooting star streaks
         val streaks = listOf(
             Pair(Offset(w * 0.16f, h * 0.16f), Offset(w * 0.10f, h * 0.23f)),
             Pair(Offset(w * 0.88f, h * 0.14f), Offset(w * 0.82f, h * 0.21f)),
@@ -593,7 +849,6 @@ private fun StarryMountainBackdrop(modifier: Modifier = Modifier) {
             drawCircle(color = Color.White.copy(alpha = 0.85f), radius = 4f, center = end)
         }
 
-        // Subtle star dots
         stars.forEachIndexed { idx, (fx, fy) ->
             val r = if (idx % 3 == 0) 3.5f else 2.2f
             drawCircle(
@@ -603,7 +858,6 @@ private fun StarryMountainBackdrop(modifier: Modifier = Modifier) {
             )
         }
 
-        // Glowing cyan cloud puffs along the horizon
         val cloudColor = Color(0xFF36F2FF).copy(alpha = 0.75f)
         val cloudY = h * 0.60f
         listOf(
@@ -617,7 +871,6 @@ private fun StarryMountainBackdrop(modifier: Modifier = Modifier) {
             )
         }
 
-        // Far mountain ridge
         val farRidge = Path().apply {
             moveTo(0f, h * 0.66f)
             cubicTo(w * 0.15f, h * 0.56f, w * 0.28f, h * 0.62f, w * 0.45f, h * 0.66f)
@@ -633,7 +886,6 @@ private fun StarryMountainBackdrop(modifier: Modifier = Modifier) {
             )
         )
 
-        // Mid mountain ridge
         val midRidge = Path().apply {
             moveTo(0f, h * 0.74f)
             cubicTo(w * 0.18f, h * 0.62f, w * 0.34f, h * 0.74f, w * 0.52f, h * 0.72f)
@@ -649,7 +901,6 @@ private fun StarryMountainBackdrop(modifier: Modifier = Modifier) {
             )
         )
 
-        // Foreground dark purple ridge
         val frontRidge = Path().apply {
             moveTo(0f, h * 0.84f)
             cubicTo(w * 0.22f, h * 0.75f, w * 0.42f, h * 0.88f, w * 0.66f, h * 0.84f)

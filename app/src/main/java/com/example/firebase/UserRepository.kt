@@ -56,7 +56,12 @@ class UserRepository(private val appContext: Context) {
                 trySend(null)
                 return@addSnapshotListener
             }
-            trySend(snap?.toObject(UserProfile::class.java))
+            val profile = runCatching { snap?.toObject(UserProfile::class.java) }
+                .onFailure {
+                    if (BuildConfig.DEBUG) Log.w("UserRepository", "observeProfile parse error: ${it.javaClass.simpleName}")
+                }
+                .getOrNull()
+            trySend(profile)
         }
         awaitClose { reg.remove() }
     }
@@ -89,7 +94,11 @@ class UserRepository(private val appContext: Context) {
                 return@addSnapshotListener
             }
             val items = snap?.documents?.mapNotNull { doc ->
-                doc.toObject(TranscriptItem::class.java)
+                runCatching { doc.toObject(TranscriptItem::class.java) }
+                    .onFailure {
+                        if (BuildConfig.DEBUG) Log.w("UserRepository", "observeTranscripts parse error: ${it.javaClass.simpleName}")
+                    }
+                    .getOrNull()
             }.orEmpty()
             trySend(items)
         }
@@ -442,12 +451,12 @@ class UserRepository(private val appContext: Context) {
                 // Clear cached generated AI images/videos
                 runCatching { File(context.cacheDir, "kruzo_media").deleteRecursively() }
 
-                // Clear Credential Manager state
-                GoogleAuthHelper.signOut(context)
+                // Sign out active Firebase Auth session
+                EmailOtpAuthHelper.signOut()
 
                 Result.success(Unit)
             } catch (e: FirebaseAuthRecentLoginRequiredException) {
-                Log.w("UserRepository", "Account deletion requires recent Google sign-in", e)
+                Log.w("UserRepository", "Account deletion requires recent email OTP sign-in", e)
                 Result.failure(e)
             } catch (e: Exception) {
                 Log.e("UserRepository", "Account deletion failed", e)

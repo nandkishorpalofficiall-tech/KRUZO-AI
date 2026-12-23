@@ -207,11 +207,24 @@ test('problem reports isolate users and allow verified admin triage', async () =
   await assertSucceeds(adminDb.collection('problem_reports').doc('r1').update({ status: 'resolved' }));
 });
 
-test('server_usage is completely blocked for all client callers including admin', async () => {
+test('server_usage and email OTP collections are blocked for all client callers including admin', async () => {
+  const anonDb = testEnv.unauthenticatedContext().firestore(DB_ID);
+  const aliceDb = testEnv.authenticatedContext('alice', {
+    email: 'alice@example.com',
+    email_verified: true,
+  }).firestore(DB_ID);
   const adminDb = testEnv.authenticatedContext('admin-uid', {
     email: ADMIN_EMAIL,
     email_verified: true,
   }).firestore(DB_ID);
+
   await assertFails(adminDb.collection('server_usage').doc('u1_2026-12-22').get());
   await assertFails(adminDb.collection('server_usage').doc('u1_2026-12-22').set({ count: 1 }));
+
+  for (const db of [anonDb, aliceDb, adminDb]) {
+    await assertFails(db.collection('email_otps').doc('hash1').get());
+    await assertFails(db.collection('email_otps').doc('hash1').set({ otpHash: 'x' }));
+    await assertFails(db.collection('email_otp_limits').doc('e_hash1').get());
+    await assertFails(db.collection('email_otp_limits').doc('e_hash1').set({ hourCount: 0 }));
+  }
 });

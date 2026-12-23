@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Face3
+import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -47,10 +49,12 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Timer
@@ -97,11 +101,15 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.DAILY_FREE_EXPORTS
+import com.example.data.DAILY_FREE_VOICE_MINUTES
 import com.example.data.KruzoConfig
 import com.example.data.OverlayStyle
 import com.example.data.StudyBadge
+import com.example.data.StudyLanguage
 import com.example.data.StudyState
 import com.example.data.VoiceGender
+import com.example.data.localizedCopy
 import com.example.firebase.RemoteAppConfig
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.AccentEmerald
@@ -144,12 +152,15 @@ fun HomeScreen(
     onSaveOverlayName: (String) -> Unit = {},
     onToggleOverlay: (Boolean) -> Unit = {},
     onRevealSurprise: () -> Unit,
-    onNav: (String) -> Unit
+    onNav: (String) -> Unit,
+    onSetLanguage: (StudyLanguage) -> Unit = {},
+    onOpenUpgrade: () -> Unit = {}
 ) {
     var input by remember { mutableStateOf("") }
     var planExpanded by remember { mutableStateOf(false) }
     var showCompanionSheet by remember { mutableStateOf(false) }
     val p = cfg.palette
+    val copy = remember(study.language) { localizedCopy(study.language) }
     val haptics = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -280,16 +291,61 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // 2. Spacious Hero: Greeting + Quick Pet/Orb Voice Trigger + Voice Gender Pill
+            // 1b. Persistent Language Toggle: English | Hinglish | Hindi
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CardDark)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
+                    .padding(4.dp)
+            ) {
+                listOf(StudyLanguage.ENGLISH, StudyLanguage.HINGLISH, StudyLanguage.HINDI).forEach { lang ->
+                    val selected = study.language == lang
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("lang_chip_${lang.name}")
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) AccentCyan.copy(alpha = 0.18f) else Color.Transparent)
+                            .border(
+                                width = if (selected) 1.dp else 0.dp,
+                                color = if (selected) AccentCyan else Color.Transparent,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable {
+                                hapticTap()
+                                onSetLanguage(lang)
+                            }
+                            .padding(vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = lang.label,
+                            color = if (selected) AccentCyan else TextMuted,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            // 2. Spacious Hero: Localized Greeting + Quick Pet/Orb Voice Trigger
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "Namaste, ${cfg.userName}",
+                        text = "${copy.greetingPrefix}, ${cfg.userName}",
                         color = TextPrimary,
                         style = MaterialTheme.typography.displaySmall,
                         fontWeight = FontWeight.ExtraBold,
@@ -299,12 +355,12 @@ fun HomeScreen(
                     Text(
                         text = when {
                             live -> "Live voice connected"
-                            isListening -> "Sun raha hoon..."
-                            isThinking -> "Soch raha hoon..."
-                            isSpeaking -> "Speaking • Tap to stop"
-                            else -> "Aaj kya seekhna ya solve karna hai?"
+                            isListening -> copy.subtitleListening
+                            isThinking -> copy.subtitleThinking
+                            isSpeaking -> copy.subtitleSpeaking
+                            else -> copy.subtitleIdle
                         },
-                        color = if (isListening || isSpeaking || live) p.secondary else TextMuted,
+                        color = if (isListening || isSpeaking || live) AccentCyan else TextMuted,
                         style = MaterialTheme.typography.bodyLarge
                     )
                 }
@@ -364,7 +420,7 @@ fun HomeScreen(
                     onValueChange = { input = it },
                     placeholder = {
                         Text(
-                            "Pucho kuch bhi (offline ya online)...",
+                            copy.askPlaceholder,
                             color = TextMuted,
                             style = MaterialTheme.typography.bodyMedium
                         )
@@ -455,10 +511,9 @@ fun HomeScreen(
                     hapticTap()
                     showCompanionSheet = true
                 }
-                MiniPromptChip("Daily brief") { hapticTap(); onSend("Daily brief") }
-                MiniPromptChip("Newton laws") { hapticTap(); onSend("Newton laws") }
-                MiniPromptChip("GST 18% on 1000") { hapticTap(); onSend("GST 18% on 1000") }
-                MiniPromptChip("Tell me a joke") { hapticTap(); onSend("Tell me a joke") }
+                copy.quickChips.forEach { (label, prompt) ->
+                    MiniPromptChip(label) { hapticTap(); onSend(prompt) }
+                }
             }
 
             AnimatedVisibility(visible = reply.isNotBlank()) {
@@ -497,7 +552,155 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(22.dp))
+
+            // 2b. High-Value India Quick-Launch Grid (3 focused tools)
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    copy.quickLaunchTitle,
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                if (remoteConfig.billingEnabled) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("home_upgrade_pill")
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AccentCyan.copy(alpha = 0.14f))
+                            .border(1.dp, AccentCyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                hapticTap()
+                                onOpenUpgrade()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(copy.upgradeLabel, color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("home_free_beta_badge")
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AccentEmerald.copy(alpha = 0.14f))
+                            .border(1.dp, AccentEmerald.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                hapticTap()
+                                onOpenUpgrade()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(copy.freeBetaBadge, color = AccentEmerald, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                AiryTileCard(
+                    title = "Exam & Viva",
+                    subtitle = "Diploma • Viva",
+                    icon = Icons.Rounded.School,
+                    accent = AccentCyan,
+                    testTag = "card_exam_viva",
+                    modifier = Modifier.weight(1f)
+                ) { onNav("exam_viva") }
+                AiryTileCard(
+                    title = "Protein Log",
+                    subtitle = "${study.todayProteinGrams}/${study.proteinTargetGrams}g • ₹${study.todayProteinCostInr}",
+                    icon = Icons.Rounded.FitnessCenter,
+                    accent = AccentEmerald,
+                    testTag = "card_protein_tracker",
+                    modifier = Modifier.weight(1f)
+                ) { onNav("protein_tracker") }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("card_reel_script")
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(CardDark)
+                    .border(1.dp, AccentCyan.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+                    .clickable {
+                        hapticTap()
+                        onNav("reel_script")
+                    }
+                    .padding(16.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AccentCyan.copy(alpha = 0.16f))
+                ) {
+                    Icon(Icons.Rounded.MovieCreation, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("9:16 Reel Script Engine", color = TextPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Scroll-stopping hooks • Storybook, moral & creator scripts", color = TextMuted, fontSize = 12.sp, maxLines = 1)
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // 2c. Subtle Daily Free Usage Meters (drives clean upgrade conversion without blocking chat)
+            val voiceSecs = study.effectiveVoiceSecondsToday
+            val voiceDisplay = if (voiceSecs in 1..59) "${voiceSecs}s / ${DAILY_FREE_VOICE_MINUTES}m"
+            else "${voiceSecs / 60} / ${DAILY_FREE_VOICE_MINUTES} min"
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_usage_meters_card")
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(CardDark)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
+                    .clickable { onOpenUpgrade() }
+                    .padding(14.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(copy.usageTitle, color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (remoteConfig.billingEnabled) "See Plans →" else "Free Beta • Tracking",
+                        color = AccentEmerald,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Box(Modifier.weight(1f)) {
+                        UsageMeterRow(
+                            label = "Voice",
+                            valueText = voiceDisplay,
+                            progress = (voiceSecs / (DAILY_FREE_VOICE_MINUTES * 60f)).coerceIn(0f, 1f),
+                            accent = AccentCyan
+                        )
+                    }
+                    Box(Modifier.weight(1f)) {
+                        UsageMeterRow(
+                            label = "Exports",
+                            valueText = "${study.effectiveExportsToday} / $DAILY_FREE_EXPORTS",
+                            progress = (study.effectiveExportsToday / DAILY_FREE_EXPORTS.toFloat()).coerceIn(0f, 1f),
+                            accent = AccentEmerald
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(22.dp))
 
             // 3. Airy "Aaj ka Plan" Card (compact by default, expandable to all 4 steps)
             Column(
@@ -811,7 +1014,11 @@ fun HomeScreen(
             }
             }
 
-            Spacer(Modifier.height(if (isKeyboardOpen) 20.dp else 112.dp))
+            Spacer(
+                Modifier
+                    .height(if (isKeyboardOpen) 20.dp else 112.dp)
+                    .then(if (!isKeyboardOpen) Modifier.navigationBarsPadding() else Modifier)
+            )
         }
     }
 
@@ -826,6 +1033,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp)
             ) {

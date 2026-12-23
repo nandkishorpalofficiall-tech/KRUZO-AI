@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.HorizontalDivider
@@ -40,7 +42,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import android.content.Intent
 import androidx.core.net.toUri
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalContext
 import com.example.firebase.RemoteConfigConstants
@@ -77,6 +78,7 @@ fun LegalDocumentScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 680.dp)
+                    .safeDrawingPadding()
             ) {
                 // Top bar
                 Row(
@@ -119,7 +121,7 @@ fun LegalDocumentScreen(
                             modifier = Modifier.testTag("legal_open_online_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.OpenInNew,
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                 contentDescription = "Open online",
                                 modifier = Modifier.size(16.dp)
                             )

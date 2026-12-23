@@ -126,10 +126,14 @@ class KruzoOverlayService : Service() {
             .setContentIntent(pi)
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        }.onFailure {
+            stopSelf()
         }
     }
 
@@ -458,7 +462,12 @@ class KruzoOverlayService : Service() {
             textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, context.resources.displayMetrics)
         }
         private val petBitmap: Bitmap? = runCatching {
-            BitmapFactory.decodeResource(context.resources, R.drawable.img_kruzo_pet_1797793517370)
+            val opts = BitmapFactory.Options().apply {
+                inScaled = false
+                inSampleSize = 2
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeResource(context.resources, R.drawable.img_kruzo_pet_1797793517370, opts)
         }.getOrNull()
 
         private var hue = initialHue

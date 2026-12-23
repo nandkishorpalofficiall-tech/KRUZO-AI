@@ -109,9 +109,25 @@ data class StudyState(
     val pendingSurpriseBadgeId: String? = null,
     val monthlyBudgetInr: Int = 3000,
     val deadlines: List<ExamDeadline> = emptyList(),
-    val expenses: List<PocketExpense> = emptyList()
+    val expenses: List<PocketExpense> = emptyList(),
+    val proteinTargetGrams: Int = 100,
+    val dailyMessBudgetInr: Int = 150,
+    val proteinLogs: List<ProteinLogEntry> = emptyList(),
+    val usageDateIso: String = "",
+    val voiceSecondsUsedToday: Int = 0,
+    val exportsUsedToday: Int = 0
 ) {
     val todayIso: String get() = todayIsoDate()
+    val todayProteinLogs: List<ProteinLogEntry>
+        get() = proteinLogs.filter { it.dateIso == todayIso }
+    val todayProteinGrams: Int
+        get() = todayProteinLogs.sumOf { it.proteinGrams }
+    val todayProteinCostInr: Int
+        get() = todayProteinLogs.sumOf { it.costInr }
+    val effectiveVoiceSecondsToday: Int
+        get() = if (usageDateIso == todayIso) voiceSecondsUsedToday else 0
+    val effectiveExportsToday: Int
+        get() = if (usageDateIso == todayIso) exportsUsedToday else 0
     val isLessonDoneToday: Boolean get() = lessonDoneDate == todayIso
     val isDeadlinesCheckedToday: Boolean get() = deadlinesCheckedDate == todayIso
     val isPocketCheckedToday: Boolean get() = pocketCheckedDate == todayIso

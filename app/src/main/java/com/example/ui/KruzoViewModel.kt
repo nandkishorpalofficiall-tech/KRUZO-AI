@@ -25,6 +25,7 @@ import com.example.data.OrbType
 import com.example.data.OverlayStyle
 import com.example.data.PromptCategory
 import com.example.data.PromptTemplate
+import com.example.data.ProteinLogEntry
 import com.example.data.StudyLanguage
 import com.example.data.StudyState
 import com.example.data.StudyStore
@@ -106,6 +107,7 @@ class KruzoViewModel(application: Application) : AndroidViewModel(application) {
     val isThinking: StateFlow<Boolean> = engine.isThinking
     val liveConnected: StateFlow<Boolean> = engine.liveConnected
     val audioLevel: StateFlow<Float> = engine.audioLevel
+    val isVoiceMuted: StateFlow<Boolean> = engine.isVoiceMuted
     val activeVoiceLabel: StateFlow<String> = engine.activeVoiceLabel
     val activeVoiceIsNeural: StateFlow<Boolean> = engine.activeVoiceIsNeural
     val voicePackState: StateFlow<VoicePackState> = engine.voicePackState
@@ -123,6 +125,9 @@ class KruzoViewModel(application: Application) : AndroidViewModel(application) {
     val vaultUnlocked: StateFlow<Boolean> = _vaultUnlocked.asStateFlow()
 
     init {
+        engine.onVoiceUsageSeconds = { sec ->
+            viewModelScope.launch { studyStore.recordVoiceUsageSeconds(sec) }
+        }
         viewModelScope.launch {
             store.configFlow.collect { cfg ->
                 engine.applyVoiceTuning(
@@ -132,6 +137,17 @@ class KruzoViewModel(application: Application) : AndroidViewModel(application) {
                     localeTag = studyState.value.language.speechLocale
                 )
                 studyStore.ensureReferralCode(cfg.userName)
+            }
+        }
+        viewModelScope.launch {
+            studyStore.studyStateFlow.collect { state ->
+                val cfg = config.value
+                engine.applyVoiceTuning(
+                    rate = cfg.ttsRate,
+                    pitch = cfg.ttsPitch,
+                    gender = cfg.voiceGender,
+                    localeTag = state.language.speechLocale
+                )
             }
         }
     }
@@ -240,6 +256,9 @@ class KruzoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun speak(text: String) = engine.speak(text, config.value)
+    fun playHumanVoice(text: String) =
+        engine.playHumanVoice(text, config.value, studyState.value.language.speechLocale)
+    fun toggleVoiceMute() = engine.toggleVoiceMute()
     fun previewVoice(
         text: String,
         rate: Float,
@@ -426,9 +445,9 @@ class KruzoViewModel(application: Application) : AndroidViewModel(application) {
                 putExtra(KruzoOverlayService.EXTRA_USER_NAME, config.value.displayOverlayName)
             }
             if (value && Settings.canDrawOverlays(ctx)) {
-                ContextCompat.startForegroundService(ctx, intent)
+                runCatching { ContextCompat.startForegroundService(ctx, intent) }
             } else {
-                ctx.stopService(intent)
+                runCatching { ctx.stopService(intent) }
             }
         }
     }
@@ -561,6 +580,14 @@ class KruzoViewModel(application: Application) : AndroidViewModel(application) {
     fun addDeadline(title: String, track: ExamTrack, dateIso: String) =
         viewModelScope.launch { studyStore.addDeadline(title, track, dateIso) }
     fun deleteDeadline(id: String) = viewModelScope.launch { studyStore.deleteDeadline(id) }
+
+    // --- Indian Diet & Protein Tracker + Daily Usage Meters ---
+    fun addProteinLog(entry: ProteinLogEntry) = viewModelScope.launch { studyStore.addProteinLog(entry) }
+    fun deleteProteinLog(id: String) = viewModelScope.launch { studyStore.deleteProteinLog(id) }
+    fun clearTodayProteinLogs() = viewModelScope.launch { studyStore.clearTodayProteinLogs() }
+    fun setProteinTarget(grams: Int) = viewModelScope.launch { studyStore.setProteinTarget(grams) }
+    fun setDailyMessBudget(amountInr: Int) = viewModelScope.launch { studyStore.setDailyMessBudget(amountInr) }
+    fun recordAiExport() = viewModelScope.launch { studyStore.recordAiExport() }
 
     fun wipeAllDataDpdp() = viewModelScope.launch {
         studyStore.wipeStudyData()

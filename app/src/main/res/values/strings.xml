@@ -34,5 +34,5 @@
     <string name="cd_share_note">Share note</string>
     <string name="cd_kruzo_pet_logo">Kruzo AI cute pet companion</string>
     <string name="cd_overlay_style">Overlay companion style</string>
-    <string name="auth_error_missing_client_id">Google Sign-In is not configured yet. Please check google-services.json in Firebase Console.</string>
+    <string name="auth_error_missing_client_id">Email OTP login is not configured yet. Deploy the Cloudflare Worker and set EMAIL_OTP_BASE_URL.</string>
 </resources>

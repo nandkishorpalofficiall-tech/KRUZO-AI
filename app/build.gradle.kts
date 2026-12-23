@@ -14,8 +14,8 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.kruzoai.vqxkzm"
-    minSdk = 24
-    targetSdk = 37
+    minSdk = 34
+    targetSdk = 36
     versionCode = 1
     versionName = "1.0"
 

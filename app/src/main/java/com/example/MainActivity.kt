@@ -66,6 +66,7 @@ import com.example.ui.BadgesAndShareScreen
 import com.example.ui.ChatScreen
 import com.example.ui.DailyQuizScreen
 import com.example.ui.DeadlinesAndPocketScreen
+import com.example.ui.ExamVivaPrepScreen
 import com.example.ui.FocusTimerScreen
 import com.example.ui.GoalsScreen
 import com.example.ui.HomeScreen
@@ -75,8 +76,11 @@ import com.example.ui.NeuralLensScreen
 import com.example.ui.NotesScreen
 import com.example.ui.OrbCustomScreen
 import com.example.ui.PersonaScreen
+import com.example.ui.PricingUpgradeSheet
 import com.example.ui.PrivacyControlsScreen
 import com.example.ui.PromptLibraryScreen
+import com.example.ui.ProteinTrackerScreen
+import com.example.ui.ReelScriptScreen
 import com.example.ui.SettingsScreen
 import com.example.ui.TodayLessonScreen
 import com.example.ui.VoiceStudioScreen
@@ -87,7 +91,8 @@ import androidx.compose.runtime.remember
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.firebase.AuthResult
 import com.example.firebase.CloudAssistantConstants
-import com.example.firebase.GoogleAuthHelper
+import com.example.firebase.EmailOtpAuthHelper
+import com.example.firebase.OtpSendResult
 import com.example.firebase.RemoteAppConfig
 import com.example.firebase.RemoteConfigConstants
 import com.example.firebase.RemoteConfigRepository
@@ -167,6 +172,9 @@ class MainActivity : FragmentActivity() {
             var profileLoaded by remember { mutableStateOf(false) }
             var authLoading by remember { mutableStateOf(false) }
             var authError by remember { mutableStateOf<String?>(null) }
+            var authStatus by remember { mutableStateOf<String?>(null) }
+            var otpSentToEmail by remember { mutableStateOf<String?>(null) }
+            var otpCooldownSeconds by remember { mutableStateOf(0) }
             var preAuthLegal by remember { mutableStateOf<String?>(null) }
             var useDarkTheme by remember { mutableStateOf(true) }
             val authScope = rememberCoroutineScope()
@@ -184,16 +192,6 @@ class MainActivity : FragmentActivity() {
                 }
                 Firebase.auth.addAuthStateListener(listener)
                 onDispose { Firebase.auth.removeAuthStateListener(listener) }
-            }
-
-            // Attempt silent Google Sign-In restore once on launch
-            LaunchedEffect(Unit) {
-                if (Firebase.auth.currentUser == null) {
-                    val restored = GoogleAuthHelper.attemptAutoSignIn(this@MainActivity)
-                    if (restored != null) {
-                        currentUser = restored
-                    }
-                }
             }
 
             // Observe Firestore profile for consent check
@@ -259,15 +257,37 @@ class MainActivity : FragmentActivity() {
                         existingSignedInUser = activeUser,
                         isLoading = authLoading,
                         errorMessage = authError,
+                        statusMessage = authStatus,
+                        otpSentToEmail = otpSentToEmail,
+                        resendCooldownSeconds = otpCooldownSeconds,
                         isDarkTheme = useDarkTheme,
                         welcomeTitle = remoteConfig.welcomeTitle,
                         welcomeSubtitle = remoteConfig.welcomeSubtitle,
                         availableVoices = remoteConfig.availableVoices,
-                        onContinueWithGoogle = { ageBracket ->
+                        onSendEmailOtp = { email, _ ->
                             authError = null
+                            authStatus = null
                             authLoading = true
                             authScope.launch {
-                                when (val res = GoogleAuthHelper.signInInteractive(this@MainActivity)) {
+                                when (val res = EmailOtpAuthHelper.sendOtp(email)) {
+                                    is OtpSendResult.Sent -> {
+                                        otpSentToEmail = EmailOtpAuthHelper.normalizeEmail(email)
+                                        otpCooldownSeconds = res.cooldownSeconds
+                                        authStatus = "OTP sent! Check your inbox and spam folder."
+                                    }
+                                    is OtpSendResult.Failed -> {
+                                        authError = res.message
+                                    }
+                                }
+                                authLoading = false
+                            }
+                        },
+                        onVerifyEmailOtp = { email, code, ageBracket ->
+                            authError = null
+                            authStatus = null
+                            authLoading = true
+                            authScope.launch {
+                                when (val res = EmailOtpAuthHelper.verifyOtpAndSignIn(email, code)) {
                                     is AuthResult.SignedIn -> {
                                         try {
                                             userRepo.saveProfileWithConsent(
@@ -277,9 +297,11 @@ class MainActivity : FragmentActivity() {
                                                 ageConfirmed = true,
                                                 ageBracket = ageBracket
                                             )
+                                            otpSentToEmail = null
+                                            otpCooldownSeconds = 0
                                             currentUser = res.user
                                         } catch (e: Exception) {
-                                            authError = "Signed in, but couldn't save consent. Check your connection and try again."
+                                            authError = "Verified email, but couldn't save consent. Check your connection and try again."
                                         }
                                     }
                                     is AuthResult.Cancelled -> Unit
@@ -288,22 +310,45 @@ class MainActivity : FragmentActivity() {
                                 authLoading = false
                             }
                         },
-                        onSaveConsentForCurrentUser = { ageBracket ->
+                        onChangeEmail = {
+                            otpSentToEmail = null
+                            otpCooldownSeconds = 0
                             authError = null
-                            authLoading = true
-                            authScope.launch {
-                                try {
-                                    userRepo.saveProfileWithConsent(
-                                        user = activeUser!!,
-                                        termsAccepted = true,
-                                        voiceConsentAccepted = true,
-                                        ageConfirmed = true,
-                                        ageBracket = ageBracket
-                                    )
-                                } catch (e: Exception) {
-                                    authError = "Couldn't save your consent. Please check your internet and try again."
+                            authStatus = null
+                        },
+                        onSaveConsentForCurrentUser = { ageBracket ->
+                            val userForConsent = activeUser
+                            if (userForConsent == null) {
+                                authError = "Session expired. Please sign in again."
+                            } else {
+                                authError = null
+                                authLoading = true
+                                authScope.launch {
+                                    try {
+                                        userRepo.saveProfileWithConsent(
+                                            user = userForConsent,
+                                            termsAccepted = true,
+                                            voiceConsentAccepted = true,
+                                            ageConfirmed = true,
+                                            ageBracket = ageBracket
+                                        )
+                                    } catch (e: Exception) {
+                                        authError = "Couldn't save your consent. Please check your internet and try again."
+                                    }
+                                    authLoading = false
                                 }
-                                authLoading = false
+                            }
+                        },
+                        onSignOutCurrentUser = {
+                            authScope.launch {
+                                EmailOtpAuthHelper.signOut()
+                                otpSentToEmail = null
+                                otpCooldownSeconds = 0
+                                authError = null
+                                authStatus = null
+                                currentUser = null
+                                userProfile = null
+                                profileLoaded = true
                             }
                         },
                         onOpenPrivacyPolicy = { preAuthLegal = "privacy" },
@@ -320,7 +365,7 @@ class MainActivity : FragmentActivity() {
                         currentVersionCode = BuildConfig.VERSION_CODE,
                         onSignOut = {
                             authScope.launch {
-                                GoogleAuthHelper.signOut(this@MainActivity)
+                                EmailOtpAuthHelper.signOut()
                                 currentUser = null
                                 userProfile = null
                                 profileLoaded = true
@@ -337,7 +382,7 @@ class MainActivity : FragmentActivity() {
                         message = remoteConfig.maintenanceMessage,
                         onSignOut = {
                             authScope.launch {
-                                GoogleAuthHelper.signOut(this@MainActivity)
+                                EmailOtpAuthHelper.signOut()
                                 currentUser = null
                                 userProfile = null
                                 profileLoaded = true
@@ -367,6 +412,7 @@ class MainActivity : FragmentActivity() {
             val thinking by viewModel.isThinking.collectAsState()
             val live by viewModel.liveConnected.collectAsState()
             val audioLevel by viewModel.audioLevel.collectAsState()
+            val isVoiceMuted by viewModel.isVoiceMuted.collectAsState()
             val activeVoiceLabel by viewModel.activeVoiceLabel.collectAsState()
             val activeVoiceIsNeural by viewModel.activeVoiceIsNeural.collectAsState()
             val voicePackState by viewModel.voicePackState.collectAsState()
@@ -377,6 +423,7 @@ class MainActivity : FragmentActivity() {
 
             val density = LocalDensity.current
             val isKeyboardOpen = WindowInsets.ime.getBottom(density) > 0
+            var showPricingSheet by remember { mutableStateOf(false) }
 
             val scope = rememberCoroutineScope()
             val navController = rememberNavController()
@@ -525,7 +572,19 @@ class MainActivity : FragmentActivity() {
                                                     },
                                                     onToggleOverlay = { handleToggle("overlay", it) },
                                                     onRevealSurprise = { viewModel.revealDailySurprise() },
-                                                    onNav = ::navigateTo
+                                                    onNav = ::navigateTo,
+                                                    onSetLanguage = { viewModel.setStudyLanguage(it) },
+                                                    onOpenUpgrade = {
+                                                        if (remoteConfig.billingEnabled) {
+                                                            showPricingSheet = true
+                                                        } else {
+                                                            Toast.makeText(
+                                                                this@MainActivity,
+                                                                "Free Beta active — all features are unlocked right now!",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                    }
                                                 )
                                             1 -> ChatScreen(
                                                 messages = msgs,
@@ -550,7 +609,11 @@ class MainActivity : FragmentActivity() {
                                                 onEdit = { id, text -> viewModel.editMessage(id, text) },
                                                 onDelete = { viewModel.deleteMessage(it) },
                                                 onAnswerShared = { viewModel.recordAnswerShared() },
-                                                onStartLiveSession = { requestVoiceWithPermission() }
+                                                onStartLiveSession = { requestVoiceWithPermission() },
+                                                isVoiceMuted = isVoiceMuted,
+                                                onToggleMute = { viewModel.toggleVoiceMute() },
+                                                studyLanguage = study.language,
+                                                onRecordExport = { viewModel.recordAiExport() }
                                             )
                                             2 -> NeuralLensScreen(
                                                 cfg = cfg,
@@ -706,6 +769,53 @@ class MainActivity : FragmentActivity() {
                                         study = study,
                                         onClaimStreakReward = { viewModel.claimStreakReward(it) },
                                         onAnswerShared = { viewModel.recordAnswerShared() },
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+                                composable("exam_viva") {
+                                    ExamVivaPrepScreen(
+                                        study = study,
+                                        billingEnabled = remoteConfig.billingEnabled,
+                                        onSolveInChat = { prompt ->
+                                            navigateTo("chat")
+                                            viewModel.sendPrompt(prompt)
+                                        },
+                                        onOpenUpgrade = {
+                                            if (remoteConfig.billingEnabled) {
+                                                showPricingSheet = true
+                                            } else {
+                                                Toast.makeText(
+                                                    this@MainActivity,
+                                                    "Free Beta active — all features are unlocked right now!",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        },
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+                                composable("protein_tracker") {
+                                    ProteinTrackerScreen(
+                                        study = study,
+                                        onAddLog = { viewModel.addProteinLog(it) },
+                                        onDeleteLog = { viewModel.deleteProteinLog(it) },
+                                        onUpdateTarget = { viewModel.setProteinTarget(it) },
+                                        onUpdateBudget = { viewModel.setDailyMessBudget(it) },
+                                        onAskCoach = { prompt ->
+                                            navigateTo("chat")
+                                            viewModel.sendPrompt(prompt)
+                                        },
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+                                composable("reel_script") {
+                                    ReelScriptScreen(
+                                        study = study,
+                                        onPolishInChat = { prompt ->
+                                            navigateTo("chat")
+                                            viewModel.sendPrompt(prompt)
+                                        },
+                                        onRecordExport = { viewModel.recordAiExport() },
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
@@ -929,6 +1039,12 @@ class MainActivity : FragmentActivity() {
                                     Text("Not Now", color = TextMuted)
                                 }
                             }
+                        )
+                    }
+                    if (showPricingSheet && remoteConfig.billingEnabled) {
+                        PricingUpgradeSheet(
+                            study = study,
+                            onDismiss = { showPricingSheet = false }
                         )
                     }
                     if (showMicRationale) {

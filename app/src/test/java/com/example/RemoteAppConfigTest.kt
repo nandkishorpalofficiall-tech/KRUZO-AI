@@ -15,6 +15,10 @@ class RemoteAppConfigTest {
         val def = RemoteAppConfig.DEFAULT
         assertTrue(def.cloudAiEnabled)
         assertTrue(def.voiceEnabled)
+        assertFalse(def.billingEnabled)
+        assertTrue(def.isFeatureUnlocked(hasActivePass = false))
+        assertFalse(RemoteAppConfig(billingEnabled = true).isFeatureUnlocked(hasActivePass = false))
+        assertTrue(RemoteAppConfig(billingEnabled = true).isFeatureUnlocked(hasActivePass = true))
         assertFalse(def.maintenanceMode)
         assertEquals(1, def.minAppVersionCode)
         assertEquals(50, def.dailyAiLimit)
@@ -66,7 +70,7 @@ class RemoteAppConfigTest {
             "welcomeTitle", "welcomeSubtitle", "announcementEnabled", "announcementBanner",
             "termsUrl", "privacyUrl", "availableVoices", "defaultVoice", "assistantInstructions",
             "cloudAiEnabled", "voiceEnabled", "creativeStudioEnabled", "neuralLensEnabled",
-            "byokModeEnabled", "maintenanceMode", "maintenanceMessage", "minAppVersionCode",
+            "byokModeEnabled", "billingEnabled", "maintenanceMode", "maintenanceMessage", "minAppVersionCode",
             "dailyAiLimit", "maxPromptLength", "updatedBy"
         )
         assertEquals(expectedKeys, map.keys)

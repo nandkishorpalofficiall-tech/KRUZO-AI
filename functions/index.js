@@ -1,14 +1,10 @@
 /**
- * Optional hardened Cloud Function backend for Kruzo AI.
- * Enforces:
- *  - Verified Firebase Auth login
- *  - Firebase App Check token verification (enforceAppCheck: true)
- *  - Live remote control config from /app_config/public
- *  - Per-user daily quota + per-minute burst rate limit inside /server_usage (Admin SDK only)
- *  - Strict input validation and size limits
- *  - Server-side secret GEMINI_API_KEY (never shipped to client)
+ * Optional Firebase Cloud Function template (NOT required for Email OTP).
  *
- * Deploy manually via `firebase deploy --only functions` (requires Firebase Blaze plan).
+ * Email OTP login now runs on the free Cloudflare Worker in `/worker.js`
+ * using Workers KV (`OTP_STORE`), HMAC-SHA256 hashing, and Web Crypto.
+ *
+ * Keep this file only if you later want a Blaze-plan server-side Gemini proxy.
  */
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
@@ -55,14 +51,11 @@ exports.askAssistant = onCall(
     timeoutSeconds: 30,
   },
   async (request) => {
-    // 1. Require authenticated user
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Please sign in first.");
     }
 
     const db = getDb();
-
-    // 2. Load live remote control config (safe defaults if document missing)
     const cfgSnap = await db.collection("app_config").doc("public").get();
     const cfg = cfgSnap.exists ? cfgSnap.data() : {};
 
@@ -83,7 +76,6 @@ exports.askAssistant = onCall(
         ? cfg.assistantInstructions.slice(0, 2000)
         : DEFAULT_INSTRUCTION;
 
-    // 3. Validate input type and size (never log raw prompt)
     if (typeof request.data?.prompt !== "string") {
       throw new HttpsError("invalid-argument", "Prompt must be text.");
     }
@@ -95,7 +87,6 @@ exports.askAssistant = onCall(
       );
     }
 
-    // 4. Enforce per-user daily quota AND per-minute burst limit atomically
     const uid = request.auth.uid;
     const dateKey = utcDateKey();
     const minBucket = utcMinuteBucket();
@@ -135,7 +126,6 @@ exports.askAssistant = onCall(
       );
     });
 
-    // 5. Call Gemini exclusively from the backend with server-side secret
     const apiKey = GEMINI_API_KEY.value();
     const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
     const resp = await fetch(url, {

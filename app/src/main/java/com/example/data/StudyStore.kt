@@ -56,6 +56,12 @@ class StudyStore(private val context: Context) {
         val MONTHLY_BUDGET = intPreferencesKey("monthly_budget_inr")
         val DEADLINES_JSON = stringPreferencesKey("deadlines_json")
         val EXPENSES_JSON = stringPreferencesKey("expenses_json")
+        val PROTEIN_TARGET = intPreferencesKey("protein_target_grams")
+        val DAILY_MESS_BUDGET = intPreferencesKey("daily_mess_budget_inr")
+        val PROTEIN_LOGS_JSON = stringPreferencesKey("protein_logs_json")
+        val USAGE_DATE = stringPreferencesKey("usage_date_iso")
+        val VOICE_SECONDS_TODAY = intPreferencesKey("voice_seconds_today")
+        val EXPORTS_TODAY = intPreferencesKey("exports_today")
     }
 
     val studyStateFlow: Flow<StudyState> = context.studyStore.data.map { p ->
@@ -106,7 +112,13 @@ class StudyStore(private val context: Context) {
             pendingSurpriseBadgeId = p[Keys.PENDING_SURPRISE_BADGE]?.ifBlank { null },
             monthlyBudgetInr = p[Keys.MONTHLY_BUDGET] ?: 3000,
             deadlines = deadlines,
-            expenses = decodeExpenses(p[Keys.EXPENSES_JSON])
+            expenses = decodeExpenses(p[Keys.EXPENSES_JSON]),
+            proteinTargetGrams = (p[Keys.PROTEIN_TARGET] ?: 100).coerceIn(30, 300),
+            dailyMessBudgetInr = (p[Keys.DAILY_MESS_BUDGET] ?: 150).coerceIn(30, 2000),
+            proteinLogs = decodeProteinLogs(p[Keys.PROTEIN_LOGS_JSON]),
+            usageDateIso = p[Keys.USAGE_DATE].orEmpty(),
+            voiceSecondsUsedToday = p[Keys.VOICE_SECONDS_TODAY] ?: 0,
+            exportsUsedToday = p[Keys.EXPORTS_TODAY] ?: 0
         )
     }
 
@@ -272,6 +284,61 @@ class StudyStore(private val context: Context) {
         }
     }
 
+    suspend fun setProteinTarget(grams: Int) {
+        context.studyStore.edit { it[Keys.PROTEIN_TARGET] = grams.coerceIn(30, 300) }
+    }
+
+    suspend fun setDailyMessBudget(amountInr: Int) {
+        context.studyStore.edit { it[Keys.DAILY_MESS_BUDGET] = amountInr.coerceIn(30, 2000) }
+    }
+
+    suspend fun addProteinLog(entry: ProteinLogEntry) {
+        if (entry.proteinGrams <= 0) return
+        context.studyStore.edit { p ->
+            val list = decodeProteinLogs(p[Keys.PROTEIN_LOGS_JSON]).toMutableList()
+            list.add(0, entry)
+            p[Keys.PROTEIN_LOGS_JSON] = encodeProteinLogs(list.take(120))
+        }
+    }
+
+    suspend fun deleteProteinLog(id: String) {
+        context.studyStore.edit { p ->
+            val filtered = decodeProteinLogs(p[Keys.PROTEIN_LOGS_JSON]).filterNot { it.id == id }
+            p[Keys.PROTEIN_LOGS_JSON] = encodeProteinLogs(filtered)
+        }
+    }
+
+    suspend fun clearTodayProteinLogs() {
+        val today = todayIsoDate()
+        context.studyStore.edit { p ->
+            val filtered = decodeProteinLogs(p[Keys.PROTEIN_LOGS_JSON]).filterNot { it.dateIso == today }
+            p[Keys.PROTEIN_LOGS_JSON] = encodeProteinLogs(filtered)
+        }
+    }
+
+    suspend fun recordVoiceUsageSeconds(seconds: Int) {
+        if (seconds <= 0) return
+        val today = todayIsoDate()
+        context.studyStore.edit { p ->
+            val current = if (p[Keys.USAGE_DATE] == today) p[Keys.VOICE_SECONDS_TODAY] ?: 0 else 0
+            val exports = if (p[Keys.USAGE_DATE] == today) p[Keys.EXPORTS_TODAY] ?: 0 else 0
+            p[Keys.USAGE_DATE] = today
+            p[Keys.VOICE_SECONDS_TODAY] = (current + seconds).coerceAtMost(86_400)
+            p[Keys.EXPORTS_TODAY] = exports
+        }
+    }
+
+    suspend fun recordAiExport() {
+        val today = todayIsoDate()
+        context.studyStore.edit { p ->
+            val currentExports = if (p[Keys.USAGE_DATE] == today) p[Keys.EXPORTS_TODAY] ?: 0 else 0
+            val voiceSecs = if (p[Keys.USAGE_DATE] == today) p[Keys.VOICE_SECONDS_TODAY] ?: 0 else 0
+            p[Keys.USAGE_DATE] = today
+            p[Keys.VOICE_SECONDS_TODAY] = voiceSecs
+            p[Keys.EXPORTS_TODAY] = (currentExports + 1).coerceAtMost(500)
+        }
+    }
+
     suspend fun wipeStudyData() {
         context.studyStore.edit { it.clear() }
     }
@@ -371,6 +438,38 @@ class StudyStore(private val context: Context) {
                 put("l", e.label)
                 put("a", e.amountInr)
                 put("d", e.dateIso)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun decodeProteinLogs(raw: String?): List<ProteinLogEntry> = runCatching {
+        val arr = JSONArray(raw ?: "[]")
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            ProteinLogEntry(
+                id = o.optString("id", UUID.randomUUID().toString()),
+                foodName = o.optString("n"),
+                servingLabel = o.optString("s"),
+                proteinGrams = o.optInt("p", 0),
+                costInr = o.optInt("c", 0),
+                dateIso = o.optString("d", todayIsoDate()),
+                timeLabel = o.optString("t")
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    private fun encodeProteinLogs(list: List<ProteinLogEntry>): String {
+        val arr = JSONArray()
+        list.forEach { e ->
+            arr.put(JSONObject().apply {
+                put("id", e.id)
+                put("n", e.foodName)
+                put("s", e.servingLabel)
+                put("p", e.proteinGrams)
+                put("c", e.costInr)
+                put("d", e.dateIso)
+                put("t", e.timeLabel)
             })
         }
         return arr.toString()

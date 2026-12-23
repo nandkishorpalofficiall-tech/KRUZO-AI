@@ -67,6 +67,7 @@ class RemoteConfigRepository(private val appContext: Context) {
                 creativeStudioEnabled = obj.optBoolean("creativeStudioEnabled", true),
                 neuralLensEnabled = obj.optBoolean("neuralLensEnabled", true),
                 byokModeEnabled = obj.optBoolean("byokModeEnabled", true),
+                billingEnabled = obj.optBoolean("billingEnabled", false),
                 maintenanceMode = obj.optBoolean("maintenanceMode", false),
                 maintenanceMessage = obj.optString(
                     "maintenanceMessage",
@@ -100,6 +101,7 @@ class RemoteConfigRepository(private val appContext: Context) {
             put("creativeStudioEnabled", clean.creativeStudioEnabled)
             put("neuralLensEnabled", clean.neuralLensEnabled)
             put("byokModeEnabled", clean.byokModeEnabled)
+            put("billingEnabled", clean.billingEnabled)
             put("maintenanceMode", clean.maintenanceMode)
             put("maintenanceMessage", clean.maintenanceMessage)
             put("minAppVersionCode", clean.minAppVersionCode)
@@ -172,6 +174,7 @@ class RemoteConfigRepository(private val appContext: Context) {
                 creativeStudioEnabled = snap.getBoolean("creativeStudioEnabled") ?: true,
                 neuralLensEnabled = snap.getBoolean("neuralLensEnabled") ?: true,
                 byokModeEnabled = snap.getBoolean("byokModeEnabled") ?: true,
+                billingEnabled = snap.getBoolean("billingEnabled") ?: false,
                 maintenanceMode = snap.getBoolean("maintenanceMode") ?: false,
                 maintenanceMessage = snap.getString("maintenanceMessage")
                     ?: RemoteAppConfig.DEFAULT.maintenanceMessage,
@@ -250,7 +253,9 @@ class RemoteConfigRepository(private val appContext: Context) {
                     trySend(emptyList())
                     return@addSnapshotListener
                 }
-                val list = snap?.documents?.mapNotNull { it.toObject(ProblemReport::class.java) }.orEmpty()
+                val list = snap?.documents?.mapNotNull { doc ->
+                    runCatching { doc.toObject(ProblemReport::class.java) }.getOrNull()
+                }.orEmpty()
                 trySend(list)
             }
         awaitClose { reg.remove() }

@@ -133,6 +133,7 @@ fun AdminConsoleScreen(
     var creativeStudioEnabled by remember(currentConfig) { mutableStateOf(currentConfig.creativeStudioEnabled) }
     var neuralLensEnabled by remember(currentConfig) { mutableStateOf(currentConfig.neuralLensEnabled) }
     var byokModeEnabled by remember(currentConfig) { mutableStateOf(currentConfig.byokModeEnabled) }
+    var billingEnabled by remember(currentConfig) { mutableStateOf(currentConfig.billingEnabled) }
     var maintenanceMode by remember(currentConfig) { mutableStateOf(currentConfig.maintenanceMode) }
     var maintenanceMessage by remember(currentConfig) { mutableStateOf(currentConfig.maintenanceMessage) }
     var minVersionInput by remember(currentConfig) { mutableStateOf(currentConfig.minAppVersionCode.toString()) }
@@ -162,6 +163,7 @@ fun AdminConsoleScreen(
         creativeStudioEnabled = cfg.creativeStudioEnabled
         neuralLensEnabled = cfg.neuralLensEnabled
         byokModeEnabled = cfg.byokModeEnabled
+        billingEnabled = cfg.billingEnabled
         maintenanceMode = cfg.maintenanceMode
         maintenanceMessage = cfg.maintenanceMessage
         minVersionInput = cfg.minAppVersionCode.toString()
@@ -398,6 +400,20 @@ fun AdminConsoleScreen(
                         AdminSwitchRow("AI Image & Video Studio", creativeStudioEnabled) { creativeStudioEnabled = it }
                         AdminSwitchRow("Neural Lens (Photo Scan)", neuralLensEnabled) { neuralLensEnabled = it }
                         AdminSwitchRow("BYOK Mode (User API Keys)", byokModeEnabled) { byokModeEnabled = it }
+                        AdminSwitchRow(
+                            label = "Enable Billing & INR Pricing (₹5/day, ₹30/wk)",
+                            checked = billingEnabled,
+                            testTag = "admin_billing_enabled_switch"
+                        ) { billingEnabled = it }
+                        Text(
+                            text = if (billingEnabled) {
+                                "Paid mode ON: shows ₹5/day & ₹30/week pricing sheet and entitlement hooks."
+                            } else {
+                                "Free Beta mode ON: all features unlocked for everyone while usage meters keep tracking."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant
+                        )
                     }
 
                     // 6. Maintenance Mode & Minimum App Version
@@ -471,6 +487,7 @@ fun AdminConsoleScreen(
                                 creativeStudioEnabled = creativeStudioEnabled,
                                 neuralLensEnabled = neuralLensEnabled,
                                 byokModeEnabled = byokModeEnabled,
+                                billingEnabled = billingEnabled,
                                 maintenanceMode = maintenanceMode,
                                 maintenanceMessage = maintenanceMessage,
                                 minAppVersionCode = minVersionInput.toIntOrNull() ?: 1,
@@ -603,6 +620,7 @@ private fun AdminSectionCard(
 private fun AdminSwitchRow(
     label: String,
     checked: Boolean,
+    testTag: String? = null,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -611,6 +629,10 @@ private fun AdminSwitchRow(
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = if (testTag != null) Modifier.testTag(testTag) else Modifier
+        )
     }
 }

@@ -24,8 +24,8 @@ object PrivacyPolicyContent {
                 id = "account_data",
                 title = "2. Information You Provide & Account Data",
                 paragraphs = listOf(
-                    "When you sign in with Google Sign-In (via Android Credential Manager) and complete our consent gate, we store the following profile data in Google Firebase Authentication and Cloud Firestore (/users/{userId}):",
-                    "Account details: Your display name, email address, and optional profile photo URL provided by Google Sign-In.",
+                    "When you sign in with Email OTP verification and complete our consent gate, we store the following profile data in Google Firebase Authentication and Cloud Firestore (/users/{userId}):",
+                    "Account details: Your verified email address and optional display name. One-time verification codes (OTPs) are stored only temporarily as salted HMAC-SHA256 hashes on our server and deleted after verification or 5-minute expiry.",
                     "Consent & age records: Confirmation that you accepted these Terms of Service and Privacy Policy, consented to voice processing, and confirmed your selected age bracket (13+ or 18+), along with the consent version and timestamps.",
                     "App preferences & quota tracking: Your selected cloud voice (Kore, Puck, Zephyr, Charon, or Aoede), whether cloud transcript saving is enabled, and a daily UTC request counter (/users/{userId}/usage/{dateKey}, up to 50 cloud AI requests per day).",
                     "Problem reports (optional): If you submit feedback via Account & Privacy → Report a problem, we store your user ID, selected category, message, app version, status, and timestamp in /problem_reports/{reportId}."

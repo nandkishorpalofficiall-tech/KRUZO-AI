@@ -103,6 +103,7 @@ service cloud.firestore {
           'creativeStudioEnabled',
           'neuralLensEnabled',
           'byokModeEnabled',
+          'billingEnabled',
           'maintenanceMode',
           'maintenanceMessage',
           'minAppVersionCode',
@@ -129,6 +130,7 @@ service cloud.firestore {
         && data.creativeStudioEnabled is bool
         && data.neuralLensEnabled is bool
         && data.byokModeEnabled is bool
+        && (!('billingEnabled' in data) || data.billingEnabled is bool)
         && data.maintenanceMode is bool
         && isValidString(data.maintenanceMessage, 0, 300)
         && data.minAppVersionCode is int
@@ -322,8 +324,17 @@ service cloud.firestore {
       allow delete: if isValidId(reportId) && (isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid));
     }
 
-    // Backend Admin SDK only (Cloud Function rate limits & quotas). Never readable/writable by clients.
+    // Backend Admin SDK only (Cloud Function rate limits, quotas, & hashed Email OTPs).
+    // Never readable or writable by any client, including admin.
     match /server_usage/{docId} {
+      allow read, write: if false;
+    }
+
+    match /email_otps/{docId} {
+      allow read, write: if false;
+    }
+
+    match /email_otp_limits/{docId} {
       allow read, write: if false;
     }
   }

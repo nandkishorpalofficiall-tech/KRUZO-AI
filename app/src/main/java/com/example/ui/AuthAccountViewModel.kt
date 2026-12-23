@@ -10,7 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.firebase.AccountUiState
 import com.example.firebase.CloudAiResult
 import com.example.firebase.CloudVoiceAssistantRepository
-import com.example.firebase.GoogleAuthHelper
+import com.example.firebase.EmailOtpAuthHelper
 import com.example.firebase.RemoteAppConfig
 import com.example.firebase.TranscriptItem
 import com.example.firebase.UserProfile
@@ -218,7 +218,7 @@ class AuthAccountViewModel(
 
     fun signOut(context: Context, onComplete: () -> Unit) {
         viewModelScope.launch {
-            GoogleAuthHelper.signOut(context)
+            EmailOtpAuthHelper.signOut()
             onComplete()
         }
     }
@@ -236,7 +236,7 @@ class AuthAccountViewModel(
                     val needsRelogin = err is FirebaseAuthRecentLoginRequiredException ||
                         err.message?.contains("recent", ignoreCase = true) == true
                     val msg = if (needsRelogin) {
-                        "For security, please log out, sign back in with Google, and tap delete again."
+                        "For security, please log out, sign back in with your email OTP, and tap delete again."
                     } else {
                         "Couldn't finish account deletion. Check your connection and try again."
                     }

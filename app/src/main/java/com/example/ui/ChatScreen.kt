@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -78,6 +80,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -97,7 +105,9 @@ import com.example.data.ChatMessage
 import com.example.data.KruzoConfig
 import com.example.data.KruzoPersona
 import com.example.data.LIVE_SESSION_FALLBACK_REPLY
+import com.example.data.StudyLanguage
 import com.example.data.buildChatExportMarkdown
+import com.example.data.localizedCopy
 import com.example.ui.theme.BgAmoled
 import com.example.ui.theme.CardBorder
 import com.example.ui.theme.CardDark
@@ -134,8 +144,13 @@ fun ChatScreen(
     onEdit: (String, String) -> Unit,
     onDelete: (String) -> Unit,
     onAnswerShared: () -> Unit = {},
-    onStartLiveSession: () -> Unit = onMic
+    onStartLiveSession: () -> Unit = onMic,
+    isVoiceMuted: Boolean = false,
+    onToggleMute: () -> Unit = {},
+    studyLanguage: StudyLanguage = StudyLanguage.HINGLISH,
+    onRecordExport: () -> Unit = {}
 ) {
+    val copy = remember(studyLanguage) { localizedCopy(studyLanguage) }
     if (vaultLocked) {
         BiometricLockGate(
             title = "Chat Memory Locked",
@@ -177,8 +192,20 @@ fun ChatScreen(
     ) { uri ->
         if (uri != null) {
             runCatching {
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)
+                    BitmapFactory.decodeStream(stream, null, boundsOpts)
+                }
+                val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+                var sampleSize = 1
+                while (maxDim / sampleSize > 1280) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                }
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
                 }
             }.onSuccess { bmp ->
                 if (bmp != null) {
@@ -202,6 +229,7 @@ fun ChatScreen(
                     out.write(md.toByteArray(Charsets.UTF_8))
                 }
             }.onSuccess {
+                onRecordExport()
                 Toast.makeText(context, "Conversation exported", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 Toast.makeText(context, "Could not save file", Toast.LENGTH_SHORT).show()
@@ -218,6 +246,7 @@ fun ChatScreen(
         }
         runCatching {
             onAnswerShared()
+            onRecordExport()
             context.startActivity(Intent.createChooser(sendIntent, "Share conversation"))
         }
     }
@@ -372,13 +401,32 @@ fun ChatScreen(
 
             Spacer(Modifier.height(6.dp))
 
-            // Persona Quick Switcher + Pinned Filter
+            // Persona Quick Switcher + Voice Mute Toggle + Pinned Filter
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
             ) {
+                FilterChip(
+                    selected = !isVoiceMuted,
+                    onClick = onToggleMute,
+                    label = {
+                        Text(
+                            if (isVoiceMuted) "Muted" else "Voice On",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            if (isVoiceMuted) Icons.AutoMirrored.Rounded.VolumeOff
+                            else Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = if (isVoiceMuted) "Unmute voice" else "Mute voice",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("chat_mute_button")
+                )
                 if (pinnedCount > 0 || showPinnedOnly) {
                     FilterChip(
                         selected = showPinnedOnly,
@@ -438,20 +486,20 @@ fun ChatScreen(
                     }
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = if (searchQuery.isNotBlank() || showPinnedOnly) "No matching messages" else "Start a conversation",
+                        text = if (searchQuery.isNotBlank() || showPinnedOnly) "No matching messages" else copy.chatEmptyTitle,
                         color = TextPrimary,
                         style = MaterialTheme.typography.titleLarge
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = if (searchQuery.isNotBlank() || showPinnedOnly) "Try clearing your filter or search query."
-                        else "Switch personas above, attach a photo to ask about it, or try a quick command.",
+                        else copy.chatEmptySubtitle,
                         color = TextMuted,
                         style = MaterialTheme.typography.bodyMedium
                     )
                     if (searchQuery.isBlank() && !showPinnedOnly) {
                         Spacer(Modifier.height(18.dp))
-                        starterPrompts.forEach { sample ->
+                        copy.starterPrompts.forEach { sample ->
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -744,6 +792,7 @@ fun ChatScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (!imeOpen) Modifier.navigationBarsPadding() else Modifier)
                     .padding(top = 8.dp, bottom = if (imeOpen) 8.dp else 94.dp)
                     .clip(RoundedCornerShape(22.dp))
                     .background(CardDark)
@@ -781,13 +830,24 @@ fun ChatScreen(
                         tint = p.primary
                     )
                 }
+                val submitDraft: () -> Unit = {
+                    val bmp = attachedBitmap
+                    if (bmp != null) {
+                        onSendPhoto(bmp, txt)
+                        attachedBitmap = null
+                        txt = ""
+                    } else if (txt.isNotBlank()) {
+                        onSend(txt)
+                        txt = ""
+                    }
+                }
                 TextField(
                     value = txt,
                     onValueChange = { txt = it },
                     placeholder = {
                         Text(
-                            if (attachedBitmap != null) "Ask about this doubt in Hinglish..."
-                            else "Pucho koi bhi sawal...",
+                            if (attachedBitmap != null) "Ask about this doubt in ${studyLanguage.label}..."
+                            else copy.chatPlaceholder,
                             color = TextMuted
                         )
                     },
@@ -805,36 +865,31 @@ fun ChatScreen(
                         imeAction = ImeAction.Send
                     ),
                     keyboardActions = KeyboardActions(
-                        onSend = {
-                            val bmp = attachedBitmap
-                            if (bmp != null) {
-                                onSendPhoto(bmp, txt)
-                                attachedBitmap = null
-                                txt = ""
-                            } else if (txt.isNotBlank()) {
-                                onSend(txt)
-                                txt = ""
-                            }
-                        }
+                        onSend = { submitDraft() }
                     ),
                     modifier = Modifier
                         .weight(1f)
                         .focusRequester(focusRequester)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown &&
+                                (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                            ) {
+                                if (event.isShiftPressed) {
+                                    // Shift+Enter inserts a newline naturally
+                                    false
+                                } else {
+                                    submitDraft()
+                                    true
+                                }
+                            } else {
+                                false
+                            }
+                        }
                         .testTag("chat_input"),
                     maxLines = 4
                 )
                 IconButton(
-                    onClick = {
-                        val bmp = attachedBitmap
-                        if (bmp != null) {
-                            onSendPhoto(bmp, txt)
-                            attachedBitmap = null
-                            txt = ""
-                        } else if (txt.isNotBlank()) {
-                            onSend(txt)
-                            txt = ""
-                        }
-                    },
+                    onClick = submitDraft,
                     modifier = Modifier.testTag("chat_send_button")
                 ) {
                     Icon(

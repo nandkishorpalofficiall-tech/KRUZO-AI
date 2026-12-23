@@ -58,6 +58,7 @@ data class RemoteAppConfig(
     val creativeStudioEnabled: Boolean = true,
     val neuralLensEnabled: Boolean = true,
     val byokModeEnabled: Boolean = true,
+    val billingEnabled: Boolean = false,
     val maintenanceMode: Boolean = false,
     val maintenanceMessage: String = "Kruzo AI is undergoing quick maintenance. Please check back shortly.",
     val minAppVersionCode: Int = 1,
@@ -66,6 +67,12 @@ data class RemoteAppConfig(
     val updatedAt: Timestamp? = null,
     val updatedBy: String = ""
 ) {
+    /**
+     * Free-Now / Paid-Later entitlement hook.
+     * When billingEnabled is false (Free Beta launch), all features stay unlocked.
+     * When billingEnabled is true, pass the verified active pass state from billing/backend.
+     */
+    fun isFeatureUnlocked(hasActivePass: Boolean = false): Boolean = !billingEnabled || hasActivePass
     /** Normalizes any remotely loaded document against strict safe bounds. */
     fun sanitized(): RemoteAppConfig {
         val safeVoices = availableVoices
@@ -127,6 +134,7 @@ data class RemoteAppConfig(
             "creativeStudioEnabled" to clean.creativeStudioEnabled,
             "neuralLensEnabled" to clean.neuralLensEnabled,
             "byokModeEnabled" to clean.byokModeEnabled,
+            "billingEnabled" to clean.billingEnabled,
             "maintenanceMode" to clean.maintenanceMode,
             "maintenanceMessage" to clean.maintenanceMessage,
             "minAppVersionCode" to clean.minAppVersionCode,

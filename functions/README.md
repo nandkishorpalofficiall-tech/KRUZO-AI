@@ -1,20 +1,11 @@
-# Optional Server-Side Quota & Gemini Proxy
+# Kruzo AI Email OTP Backend (Moved to Cloudflare Worker)
 
-Your Android app currently calls **Firebase AI Logic** directly (protected by App Check and zero client API keys) and tracks daily usage inside `/users/{userId}/usage/{dateKey}` (`<= 50/day`).
+Email OTP login has been moved to **`/worker.js`** at the project root so it runs completely on the **free Cloudflare Workers + Workers KV** tier (no Firebase Blaze plan required).
 
-If you later want **tamper-proof server-side enforcement** so deleting/recreating an account or resetting client-writable usage docs cannot reset the daily quota:
+`functions/index.js` is no longer used for Email OTP. It only remains as an optional template if you later decide to deploy server-side Gemini proxy functions on a Firebase Blaze plan.
 
-1. Initialize Node dependencies in `functions/`:
-   ```bash
-   cd functions && npm init -y && npm install firebase-functions firebase-admin
-   ```
-2. Store your Gemini API key securely in Firebase Functions Secrets:
-   ```bash
-   firebase functions:secrets:set GEMINI_API_KEY
-   ```
-3. Add a deny-all rule in `firestore.rules` for `/server_usage/{docId}` so only the Admin SDK in Cloud Functions can read/write it.
-4. Deploy:
-   ```bash
-   firebase deploy --only functions
-   ```
-5. Switch `CloudVoiceAssistantRepository.kt` to invoke `Firebase.functions("asia-southeast1").getHttpsCallable("askAssistant")`.
+See `/worker.js` for all required bindings and secrets:
+- KV binding: `OTP_STORE`
+- Optional Rate Limiting binding: `LIMITER`
+- Secrets: `RESEND_API_KEY`, `OTP_FROM_EMAIL`, `OTP_SECRET`, `FIREBASE_SERVICE_ACCOUNT_JSON`
+- Optional variables: `FIREBASE_PROJECT_NUMBER`, `ALLOWED_ORIGIN`
