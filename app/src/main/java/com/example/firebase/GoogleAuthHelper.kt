@@ -32,11 +32,7 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-sealed class AuthResult {
-    data class SignedIn(val user: FirebaseUser) : AuthResult()
-    data object Cancelled : AuthResult()
-    data class Failed(val message: String) : AuthResult()
-}
+
 
 /**
  * Wraps Google Sign-In via Jetpack Credential Manager.
